@@ -1,0 +1,149 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: material-checklist
+  labels:
+    app.kubernetes.io/name: material-checklist
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: material-checklist
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: material-checklist
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 45
+      nodeSelector:
+        kubernetes.io/os: linux
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: stage-credentials
+          image: registry.example.invalid/checklist/material-checklist@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-B", "-c"]
+          args:
+            - |
+              import sys
+              from pathlib import Path
+              from shutil import copyfile
+
+              source, target = map(Path, sys.argv[1:])
+              for item in source.iterdir():
+                  if item.name.startswith("."):
+                      continue
+                  destination = target / item.name
+                  copyfile(item, destination)
+                  destination.chmod(0o400)
+            - /secret-source
+            - /staged-credentials
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: credential-source
+              mountPath: /secret-source
+              readOnly: true
+            - name: credentials
+              mountPath: /staged-credentials
+      containers:
+        - name: checklist
+          # Replace this placeholder with the verified digest in the internal registry.
+          image: registry.example.invalid/checklist/material-checklist@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - configMapRef:
+                name: checklist-config
+          env:
+            - name: CHECKLIST_ENV
+              value: production
+            - name: CHECKLIST_ROOT
+              value: /var/lib/checklist
+            - name: CHECKLIST_OCR_BACKEND
+              value: mineru
+            - name: CHECKLIST_DEFAULT_DETAILED_LOGS
+              value: "true"
+            - name: CHECKLIST_INTERNAL_BIND
+              value: "127.0.0.1"
+            - name: CHECKLIST_CP_HEADERS
+              valueFrom:
+                secretKeyRef:
+                  name: checklist-callback
+                  key: headers.json
+            - name: HOME
+              value: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1Gi
+            limits:
+              cpu: "4"
+              memory: 4Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: http
+            periodSeconds: 5
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/checklist/production
+            - name: rules
+              mountPath: /var/lib/checklist/production/rules
+              readOnly: true
+            - name: credentials
+              mountPath: /var/lib/checklist/production/credentials
+              readOnly: true
+            - name: temp
+              mountPath: /tmp
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: checklist-state
+        - name: rules
+          persistentVolumeClaim:
+            claimName: checklist-rules
+            readOnly: true
+        - name: credentials
+          emptyDir:
+            medium: Memory
+            sizeLimit: 8Mi
+        - name: credential-source
+          secret:
+            secretName: checklist-credentials
+            defaultMode: 0440
+        - name: temp
+          emptyDir:
+            sizeLimit: 256Mi

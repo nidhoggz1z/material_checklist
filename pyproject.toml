@@ -1,0 +1,29 @@
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "material-checklist-gateway"
+version = "1.0.0"
+description = "Standalone material checklist gateway"
+requires-python = ">=3.12,<3.13"
+dynamic = ["dependencies"]
+
+[project.scripts]
+checklist = "checklist.cli.__main__:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = ["main", "docx_reader", "material_tree", "pdf_reader", "phrase_rules", "service_log", "task_models"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["checklist*"]
+namespaces = false
+
+[tool.setuptools.package-data]
+checklist = ["prompts/*.md", "jobs/schema.sql"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["src/requirements-mineru.txt"]}

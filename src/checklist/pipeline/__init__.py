@@ -1,0 +1,1 @@
+"""Standalone generation orchestration."""

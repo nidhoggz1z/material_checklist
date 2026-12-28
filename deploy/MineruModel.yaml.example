@@ -1,0 +1,6 @@
+MineruModel:
+  openai_api_key: ""
+  openai_api_base: "mineru.example.invalid:8088/Others/mineru-vlm-inference/"
+  openai_api_name: "model"
+  http_timeout: 30
+  max_concurrency: 4

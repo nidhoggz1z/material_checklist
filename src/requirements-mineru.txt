@@ -1,0 +1,11 @@
+fastapi==0.115.12
+uvicorn==0.34.2
+pydantic==2.14.1
+starlette==0.46.2
+anyio==4.9.0
+python-multipart==0.0.32
+httpx==0.28.1
+pypdfium2==5.14.0
+openpyxl==3.1.5
+PyJWT==2.10.1  # internal gateway signature and claim validation
+et-xmlfile==2.0.0
