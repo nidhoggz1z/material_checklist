@@ -113,7 +113,7 @@ def create_internal_app(get_runtime, verifier, *, operations_only=False):
 
     if operations_only:
         from .operations import register
-        register(app, get_runtime, authorize, _input)
+        register(app, get_runtime, _input)
         return app
 
     @app.get("/internal/v1/tasks", dependencies=[Depends(authorize("tasks:summary", "list_tasks"))])

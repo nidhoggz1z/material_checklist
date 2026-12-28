@@ -129,7 +129,7 @@ $section = 3
 2. **精简版单文件配置（OpenAI 兼容 + MinerU）**。当环境中存在 `CHECKLIST_MODEL_API_KEY` 键时启用，只需在一个 `checklist.env` 中填写 8 类共 12 项参数，无需单独创建 `credentials/*.key`：模型地址 `CHECKLIST_MODEL_URL`（支持根地址、`/v1` 或完整 `/v1/chat/completions`）、模型名 `CHECKLIST_MODEL_NAME`、模型密钥 `CHECKLIST_MODEL_API_KEY`（原值不加 `Bearer`）、影像地址头 `CHECKLIST_IMAGE_URL`（同时作为完整签名 URL 的允许同源前缀）、影像 `CHECKLIST_IMAGE_AU`（可空，仅拼接到相对路径）、MinerU 五项（`CHECKLIST_MINERU_API_KEY` 为空时不发鉴权头，`CHECKLIST_MINERU_URL` 无协议时默认按 `http://`）、回调地址 `CHECKLIST_CP_URL`（未配置 `CHECKLIST_CP_HEADERS` 时默认采用 `DEFAULT_CP_HEADERS` 五个固定请求头）和任务并发 `CHECKLIST_TASK_CONCURRENCY`（默认 5）。该模式默认 `model_kind=intranet`、`fixed_non_thinking=true`、`ocr_backend=mineru`。K8s 与旧版文件凭据模式（`CHECKLIST_MODEL_KEY_FILE` 等）继续兼容。
 3. `GET/PATCH /internal/v1/config`、`/history`、`/rollback`、`/test` 见 [运维接口说明](deploy/运维接口.md)。只允许白名单运行参数和预设名称。`Tuning` 校验版本与范围，原子写入站点 `data/runtime.json`。回滚产生新版本，版本 0 代表恢复部署默认值。预设来自 `CHECKLIST_RUNTIME_PRESETS`。不能在线任意改 URL、规则、提示词或密钥。
 4. 查“改了参数但没生效”时沿 `Settings → Tuning.build → runtime.configuration → SubmissionService.accept → Tuning.resolve → Gateway / PageReader / Sender` 核对。新任务读取新处理参数，已受理任务保留快照。Docker 修改 `checklist.env` 后须重新执行 `bash start.sh` 重建容器（`docker restart` 虽重读挂载文件，但 `start.sh` 会先做离线配置预检）。双击脚本走自己的 INI，不读取服务器的热更新文件。
-5. **权限现状和用户原始要求有差异**。用户曾提出匿名开放运维接口，实际交付保留 JWT 与权限校验。主端口未配置有效验签时运维路径返回 404，令牌缺失或无效为 401，权限不足为 403。业务提交不使用这个令牌。现有 K8s Ingress 只转发提交与健康探针，运维路径通过受控内网访问。
+5. **主端口运维接口免鉴权**。按用户确认，主端口 `/internal/v1/logs*` 与 `/internal/v1/config*` 已移除密钥与 JWT 校验，可直接调用并同步返回给调用方（不走 CP 回调），无需配置 `CHECKLIST_INTERNAL_*` 或 `internal.key`；请通过内网网络策略控制访问范围。现有 K8s Ingress 只转发提交与健康探针。
 6. 原有 `/internal/v1/tasks`、规则版本和人工重投等接口依赖可选的 `CHECKLIST_INTERNAL_PORT`，默认回环绑定。主端口只挂载新的日志和配置接口。`/health` 看存活，`/ready` 看受理条件，均不代表上游推理或 CP 真实可用。
 
 ## 5　规则、回放与运行目录

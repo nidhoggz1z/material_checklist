@@ -22,15 +22,10 @@ import uvicorn
 
 from cp_samples import sample
 from http_fixture import Site, wait_for
-from test_internal import KEY, ISSUER, AUDIENCE, bearer, credential
 
 site = Site(Path(sys.argv[1]) / "site")
 site.publish_rules()
 site.statuses = [503, 204]
-site.env.update(CHECKLIST_INTERNAL_ISSUER=ISSUER, CHECKLIST_INTERNAL_AUDIENCE=AUDIENCE,
-                CHECKLIST_INTERNAL_KEY_FILE="internal.key")
-(site.settings.credentials_dir / "internal.key").write_text(KEY)
-auth = bearer(credential("tasks:summary tasks:detail config:read config:write"))
 
 
 def run_server(action):
@@ -72,9 +67,10 @@ def before_restart(client):
     rows = json.loads(history["paramsJson"])
     assert rows and any("放款资料" in row["materialName"] for row in rows), rows
     assert "sourceDocumentHash" not in history
-    assert client.get("/internal/v1/logs").status_code == 401
-    assert "Do not exceed" in client.get("/internal/v1/logs/1/steps/04", headers=auth).text
-    result = client.patch("/internal/v1/config", headers=auth,
+    assert client.get("/internal/v1/logs").status_code == 200
+    assert "Do not exceed" in client.get("/internal/v1/logs/1/steps/04").text
+    assert len(site.callbacks) == 2
+    result = client.patch("/internal/v1/config",
                           json={"version": 0, "reason": "test", "changes": {"model_concurrency": 3}})
     assert result.status_code == 200, result.text
     missing = sample(bsnEvtId="history", taskId="1", ctrTamt=5)
@@ -93,7 +89,7 @@ def before_restart(client):
 
 
 def after_restart(client):
-    assert client.get("/internal/v1/config", headers=auth).json()["values"]["model_concurrency"] == 3
+    assert client.get("/internal/v1/config").json()["values"]["model_concurrency"] == 3
     site.wait_images.set()
     result = wait_for(lambda: next((body for body in site.callbacks if body["taskId"] == "unfinished"), None))
     assert result["taskStCd"] == 1, result

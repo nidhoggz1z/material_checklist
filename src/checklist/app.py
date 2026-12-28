@@ -173,7 +173,7 @@ def create_app(settings=None, *, env=None, clock=None, transports=None, ocr_prov
                     _LOGGER.warning("Internal identity unavailable (%s)", type(exc).__name__)
                     verifier = None
                 app.state.internal = create_internal_app(lambda: runtime, verifier)
-                app.state.operations = create_internal_app(lambda: runtime, verifier, operations_only=True)
+                app.state.operations = create_internal_app(lambda: runtime, None, operations_only=True)
                 if verifier is not None and site_env.get("CHECKLIST_INTERNAL_PORT"):
                     internal_server, internal_socket = listener(app.state.internal, site_env)
                     internal_task = asyncio.create_task(internal_server.serve(sockets=[internal_socket]))

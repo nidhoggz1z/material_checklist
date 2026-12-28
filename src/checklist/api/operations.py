@@ -61,17 +61,14 @@ async def _probe(url):
         return False
 
 
-def register(app, get_runtime, authorize, parse):
-    def access(scope, operation):
-        return Depends(authorize(scope, operation))
-
+def register(app, get_runtime, parse):
     def tuning():
         runtime = get_runtime()
         if not runtime.accepting:
             raise HTTPException(503, "Runtime unavailable")
         return runtime.tuning
 
-    @app.get("/logs", dependencies=[access("tasks:summary", "list_logs")])
+    @app.get("/logs")
     def logs(taskId: str | None = None, status: str | None = None, date: Date | None = None,
              cursor: int = Query(2**63-1, ge=0, le=2**63-1), limit: int = Query(50, ge=1, le=100)):
         rows = _lookup(get_runtime(), taskId, status, date, cursor=cursor, limit=limit+1)
@@ -97,22 +94,22 @@ def register(app, get_runtime, authorize, parse):
     def details(row=Depends(detailed)):
         return files(row)
 
-    @app.get("/logs/{taskId:path}/steps/{step}", dependencies=[access("tasks:detail", "log_step")])
+    @app.get("/logs/{taskId:path}/steps/{step}")
     def step(step: str, documents=Depends(details)):
         matches = {k: v for k, v in documents.items() if k.startswith(step+"_")}
         if not matches:
             raise HTTPException(404, "Unknown step")
         return matches
 
-    @app.get("/logs/{taskId:path}/materials", dependencies=[access("tasks:detail", "log_materials")])
+    @app.get("/logs/{taskId:path}/materials")
     def materials(documents=Depends(files)):
         return documents["材料清单.json"]
 
-    @app.get("/logs/{taskId:path}/errors", dependencies=[access("tasks:detail", "log_errors")])
+    @app.get("/logs/{taskId:path}/errors")
     def errors(documents=Depends(files)):
         return documents["生成异常.json"]
 
-    @app.get("/logs/{taskId:path}/download", dependencies=[access("tasks:export", "log_download")])
+    @app.get("/logs/{taskId:path}/download")
     def download(row=Depends(detailed)):
         try:
             stream = export(get_runtime().diagnostics, row["generationId"])
@@ -122,24 +119,24 @@ def register(app, get_runtime, authorize, parse):
         return StreamingResponse(stream, media_type="application/zip",
                                  headers={"Content-Disposition": "attachment; filename*=UTF-8''"+quote(name)})
 
-    @app.get("/logs/{taskId:path}", dependencies=[access("tasks:summary", "get_log")])
+    @app.get("/logs/{taskId:path}")
     def log(row=Depends(find)):
         return row
 
-    @app.get("/config", dependencies=[access("config:read", "read_config")])
+    @app.get("/config")
     async def config():
         return tuning().view()
 
-    @app.get("/config/history", dependencies=[access("config:read", "config_history")])
+    @app.get("/config/history")
     async def history(limit: int = Query(50, ge=1, le=100), before: int = Query(2**63-1, ge=1)):
         entries = tuning().history
         end = min(len(entries), before-1)
         return {"items": entries[max(0, end-limit):end][::-1]}
 
-    async def update(request, identity, model):
+    async def update(request, model):
         change = await parse(request, model)
         try:
-            return await tuning().update(get_runtime().apply, actor=identity.subject, **change.model_dump())
+            return await tuning().update(get_runtime().apply, actor="anonymous", **change.model_dump())
         except Conflict:
             raise HTTPException(409, "Reload current version") from None
         except (ValueError, KeyError, httpx.InvalidURL):
@@ -148,14 +145,14 @@ def register(app, get_runtime, authorize, parse):
             raise HTTPException(503, "Configuration storage unavailable") from None
 
     @app.patch("/config")
-    async def patch(request: Request, identity=access("config:write", "patch_config")):
-        return await update(request, identity, Patch)
+    async def patch(request: Request):
+        return await update(request, Patch)
 
     @app.post("/config/rollback")
-    async def rollback(request: Request, identity=access("config:write", "rollback_config")):
-        return await update(request, identity, Rollback)
+    async def rollback(request: Request):
+        return await update(request, Rollback)
 
-    @app.post("/config/test", dependencies=[access("config:read", "test_config")])
+    @app.post("/config/test")
     async def test():
         plan = tuning().current
         targets = {node: profile.endpoint for node, profile in plan.network.profiles.items()}

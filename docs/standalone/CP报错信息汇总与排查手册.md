@@ -180,16 +180,14 @@ taskId 合法、其他错误仅为必填项缺失时，服务登记拒绝，尝�
 ## 8　值班排查示例与交接清单
 
 ### 用一笔任务串起证据
-假设 CP 上送 CP-007。OPS 为主服务根地址加 /internal/v1，TOKEN 为授权网关令牌。先通过列表确认 bsnEvtId、createdAt、seq 和 generationId。下面的 123 需替换为本次查询得到的序号。
+假设 CP 上送 CP-007。OPS 为主服务根地址加 /internal/v1（免鉴权直接同步返回）。先通过列表确认 bsnEvtId、createdAt、seq 和 generationId。下面的 123 需替换为本次查询得到的序号。
 
 ```sh
-curl -fsS -H "Authorization: Bearer $TOKEN" "$OPS/logs?taskId=CP-007"
-curl -fsS -H "Authorization: Bearer $TOKEN" \
-  "$OPS/logs/CP-007/errors?seq=123"
-curl -fsS -H "Authorization: Bearer $TOKEN" \
-  "$OPS/logs/CP-007/steps/15?seq=123"
+curl -fsS "$OPS/logs?taskId=CP-007"
+curl -fsS "$OPS/logs/CP-007/errors?seq=123"
+curl -fsS "$OPS/logs/CP-007/steps/15?seq=123"
 ```
-列表和摘要需 tasks:summary，异常与步骤需 tasks:detail。若要导出诊断包，使用 GET /internal/v1/logs/CP-007/download?seq=123 并具备 tasks:export。日志默认保留 30 天，发现异常后及时保留必要证据。
+若要导出诊断包，使用 `GET /internal/v1/logs/CP-007/download?seq=123`。日志默认保留 30 天，发现异常后及时保留必要证据。
 
 例如收到下面的失败报文时，先查摘要 reason。若为 MINERU_TIMEOUT，检查第 2 页的远程调用耗时。若为 MINERU_HTTP_401，检查识别服务鉴权。两种情况给 CP 的中文提示相同。
 ```json

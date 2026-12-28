@@ -14,12 +14,10 @@ if __package__:
     from .fakes import OfflineTestCase
     from .http_fixture import Site, wait_for
     from .cp_samples import sample
-    from .test_internal import KEY, ISSUER, AUDIENCE, bearer, credential
 else:
     from fakes import OfflineTestCase
     from http_fixture import Site, wait_for
     from cp_samples import sample
-    from test_internal import KEY, ISSUER, AUDIENCE, bearer, credential
 
 
 ROOT = "/internal/v1"
@@ -32,27 +30,23 @@ class OperationsTests(OfflineTestCase):
         super().setUp()
         self.site = Site(self.root)
         self.site.publish_rules()
-        self.site.env.update(CHECKLIST_INTERNAL_ISSUER=ISSUER, CHECKLIST_INTERNAL_AUDIENCE=AUDIENCE,
-                             CHECKLIST_INTERNAL_KEY_FILE="internal.key")
-        (self.site.settings.credentials_dir/"internal.key").write_text(KEY)
-        self.auth = bearer(credential("tasks:summary tasks:detail tasks:export config:read config:write"))
 
-    def test_no_anonymous_access_and_no_arbitrary_config(self):
+    def test_anonymous_operations_access_and_no_arbitrary_config(self):
         with TestClient(self.site.app()) as api:
-            for method, path in (("GET", LOGS), ("GET", CONFIG), ("PATCH", CONFIG)):
-                self.assertEqual(api.request(method, path).status_code, 401)
-                self.assertEqual(api.request(method, path, headers=bearer(credential("other"))).status_code, 403)
-            for changes in ({"key":"hidden"}, {"model_concurrency":0}, {"model_concurrency":True},
-                            {"cp_url":"http://invalid.invalid"}, {"preset":"unknown"}, {"total_budget_seconds":1}):
-                r = api.patch(CONFIG, headers=self.auth, json=dict(version=0, changes=changes, reason="test"))
-                self.assertEqual(r.status_code, 422, r.text)
-            cfg = api.get(CONFIG, headers=self.auth)
+            self.assertEqual(api.get(LOGS).status_code, 200)
+            self.assertEqual(api.get(LOGS).json(), {"items": [], "nextCursor": None})
+            cfg = api.get(CONFIG)
+            self.assertEqual(cfg.status_code, 200)
             self.assertNotIn("offline-model-key", cfg.text)
             self.assertEqual(cfg.json()["version"], 0)
-            self.assertEqual(api.get(ROOT+"/tasks", headers=self.auth).status_code, 404)
+            for changes in ({"key":"hidden"}, {"model_concurrency":0}, {"model_concurrency":True},
+                            {"cp_url":"http://invalid.invalid"}, {"preset":"unknown"}, {"total_budget_seconds":1}):
+                r = api.patch(CONFIG, json=dict(version=0, changes=changes, reason="test"))
+                self.assertEqual(r.status_code, 422, r.text)
+            self.assertEqual(api.get(ROOT+"/tasks").status_code, 404)
 
     def test_stale_version_and_config_history_masking(self):
-        with TestClient(self.site.app(), headers=self.auth) as api:
+        with TestClient(self.site.app()) as api:
             change = dict(version=0, changes={"word_batch_size": 9}, reason="api_key=untrusted-secret")
             self.assertEqual(api.patch(CONFIG, json=change).status_code, 200)
             self.assertEqual(api.patch(CONFIG, json=change).status_code, 409)
@@ -60,13 +54,14 @@ class OperationsTests(OfflineTestCase):
             self.assertNotIn("untrusted-secret", history.text)
             self.assertNotIn("untrusted-secret", (self.site.settings.data_dir/"runtime.json").read_text("utf8"))
             self.assertEqual(history.json()["items"][0]["version"], 1)
+            self.assertEqual(history.json()["items"][0]["actor"], "anonymous")
 
     def test_failure_filter_safe_name_and_retention(self):
         site = self.site
         site.attachment = b"not a pdf"
         site.wait_images.set()
         app = site.app()
-        with TestClient(app, headers=self.auth) as api:
+        with TestClient(app) as api:
             task = "CP/007"
             self.assertEqual(api.post("/api/v1/tasks", json=sample(taskId=task)).status_code, 200)
             wait_for(lambda: site.callbacks)
@@ -96,7 +91,7 @@ class OperationsTests(OfflineTestCase):
             return httpx.Response(503)
         site.transports["cp"] = httpx.MockTransport(callback)
         site.wait_images.set()
-        with TestClient(site.app(), headers=self.auth) as api:
+        with TestClient(site.app()) as api:
             changes = dict(preset="backup", callback_attempts=1, detailed_logs=False)
             payload = dict(version=0, changes=changes, reason="switch")
             with patch("checklist.tuning._atomic_text", side_effect=OSError("disk full")):
@@ -138,7 +133,7 @@ class OperationsTests(OfflineTestCase):
         original = {"userNo": fields.pop("userNo"), **fields, "payoutList": [], "subcontractList": []}
         body = (json.dumps(original, ensure_ascii=False, indent=3).replace("\n", "\r\n") + "\r\n").encode()
         app = site.app()
-        with TestClient(app, headers=self.auth) as client:
+        with TestClient(app) as client:
             try:
                 answer = client.post("/api/v1/tasks", content=body, headers={"content-type": "application/json"})
                 self.assertEqual(answer.json()["autoReply"], "task created")
@@ -161,10 +156,10 @@ class OperationsTests(OfflineTestCase):
             source = json.loads((folder / "03_读取或下载批复_输入.json").read_bytes())
             self.assertEqual(source[0]["locator"], original["replyImageUrl"])
             self.assertEqual(source[0]["mode"], "absolute")
-            self.assertEqual(client.get(LOGS+"/CP-raw/steps/01", headers=bearer(credential())).status_code, 403)
             with ZipFile(BytesIO(client.get(LOGS+"/CP-raw/download").content)) as bundle:
                 self.assertEqual(bundle.read(file.name), body)
                 self.assertEqual(bundle.read("request/received.json"), body)
+            self.assertEqual(len(site.callbacks), 1)
         self.assertEqual(file.read_bytes(), body)
 
     def test_relative_image_step03_logs_concatenated_target_on_success_and_failure(self):
@@ -186,7 +181,7 @@ class OperationsTests(OfflineTestCase):
 
         site.transports["image"] = httpx.MockTransport(image)
         site.wait_images.set()
-        with TestClient(site.app(), headers=self.auth) as api:
+        with TestClient(site.app()) as api:
             self.assertEqual(api.post("/api/v1/tasks", json=sample(taskId="CP-rel-fail", bsnEvtId="B-fail",
                                                                    replyImageUrl=rel)).status_code, 200)
             wait_for(lambda: len(site.callbacks) == 1)
@@ -225,7 +220,7 @@ class OperationsTests(OfflineTestCase):
     def test_hot_change_restart_rollback_and_logs(self):
         site = self.site
         app = site.app()
-        with TestClient(app, headers=self.auth) as api:
+        with TestClient(app) as api:
             def submit(business):
                 r = api.post("/api/v1/tasks", json=sample(taskId="CP-007", bsnEvtId=business,
                                                            idCardNo="110101200001011234"))
@@ -265,8 +260,8 @@ class OperationsTests(OfflineTestCase):
                     self.assertEqual(original["idCardNo"], "110101200001011234")
                     self.assertNotIn(b"offline-model-key", contents)
             self.assertEqual(api.get(LOGS+"/CP-007").json()["seq"], rows[0]["seq"])
-            self.assertEqual(api.get(LOGS+"/CP-007/steps/04", headers=bearer(credential())).status_code,403)
-        with TestClient(site.app(), headers=self.auth) as api:
+            self.assertEqual(len(site.callbacks), 2)
+        with TestClient(site.app()) as api:
             self.assertEqual(api.get(CONFIG).json()["values"]["total_budget_seconds"], 900)
             self.assertEqual(len(api.get(CONFIG+"/history").json()["items"]),1)
             result = api.post(CONFIG+"/rollback",json=dict(version=1,target=0,reason="restore"))
