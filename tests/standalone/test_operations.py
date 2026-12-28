@@ -45,6 +45,37 @@ class OperationsTests(OfflineTestCase):
                 self.assertEqual(r.status_code, 422, r.text)
             self.assertEqual(api.get(ROOT+"/tasks").status_code, 404)
 
+    def test_startup_and_rejected_request_visible_without_failed_task(self):
+        root = self.site.settings.logs_dir
+        with TestClient(self.site.app()) as api:
+            health = api.get("/health").json()
+            self.assertEqual(json.loads((root/"service.json").read_bytes())["instanceId"], health["instanceId"])
+            self.assertEqual(api.post("/api/v1/tasks", json=[]).status_code, 422)
+            self.assertEqual(api.get(LOGS, params={"status": "FAILED"}).json()["items"], [])
+            self.assertIn("HTTP_422", next(root.rglob("error.txt")).read_text("utf8"))
+            self.assertEqual(api.get("/health").json()["receivedSinceStart"], 1)
+            self.assertEqual(api.post("/wrong-path").headers["X-Checklist-Instance"], health["instanceId"])
+            self.assertIn("HTTP_404", next(root.rglob("error.txt")).read_text("utf8"))
+
+    def test_failed_model_cause_survives_disabled_details(self):
+        site = self.site
+        site.wait_images.set()
+        site.transports["model"] = httpx.MockTransport(lambda request: httpx.Response(503))
+        with TestClient(site.app()) as api:
+            api.patch(CONFIG, json=dict(version=0, reason="test", changes={"detailed_logs": False}))
+            api.post("/api/v1/tasks", json=sample(taskId="broken"))
+            wait_for(lambda: site.callbacks)
+            row = api.get(LOGS+"/broken").json()
+            folder = site.settings.logs_dir / row["folder"]
+            wait_for((folder/"manifest.json").exists)
+            self.assertFalse((folder/"01_请求报文_输入.json").exists())
+            errors = api.get(LOGS+"/broken/errors").json()
+            self.assertIn("MODEL_HTTP_503", str(errors))
+            self.assertEqual(errors[0]["stage"], "approval_facts")
+            self.assertEqual(errors[0]["batch"], "0")
+            self.assertEqual(json.loads((folder/"生成异常.json").read_bytes()), errors)
+            self.assertNotIn("offline-model-key", str(errors))
+
     def test_stale_version_and_config_history_masking(self):
         with TestClient(self.site.app()) as api:
             change = dict(version=0, changes={"word_batch_size": 9}, reason="api_key=untrusted-secret")

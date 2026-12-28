@@ -18,6 +18,7 @@ from checklist.domain.reconcile import reconcile
 from checklist.domain.scope import stages
 from checklist.models.decide import decide
 from checklist.models.extract import extract
+from checklist.models.validation import ModelError
 from checklist.results.merge import merge
 from checklist.results.owners import targets
 from checklist.results.projection import project
@@ -64,6 +65,8 @@ class Round:
             try:
                 result = await self.gateway.call(job,node,batch,data,validator,purpose=purpose)
             except Exception as exc:
+                if isinstance(exc, ModelError):
+                    exc.node, exc.batch = node, batch
                 if journal:
                     journal.failure(exc, node, 批次=batch, 用途=purpose)
                 raise

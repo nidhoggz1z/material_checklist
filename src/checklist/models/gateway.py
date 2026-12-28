@@ -29,10 +29,11 @@ class Gateway:
             if not current_processing(conn, *key[:2]):
                 raise JobCancelled(key[0])
             history = conn.execute(
-                "SELECT purpose FROM calls WHERE generation_id=? AND round=? AND stage=? AND batch=?",
+                "SELECT purpose,error_code FROM calls WHERE generation_id=? AND round=? "
+                "AND stage=? AND batch=? ORDER BY call_no",
                 key).fetchall()
             if purpose in ("REPAIR", "TRANSPORT") and any(r[0] == purpose for r in history):
-                raise ModelError("MODEL_RETRY_EXHAUSTED")
+                raise ModelError("MODEL_RETRY_EXHAUSTED", cause=history[-1]["error_code"])
             number = len(history) + 1
             if ref:
                 ref.register(conn)
@@ -103,6 +104,7 @@ class Gateway:
                                 self._update((*key, no), response_ref=ref.id)
                         job.check()
                         if response.status_code == 429 or response.is_server_error:
+                            failure = ModelError(f"MODEL_HTTP_{response.status_code}")
                             outcome = "TRANSIENT"
                         elif not response.is_success:
                             raise ModelError(f"MODEL_HTTP_{response.status_code}")
@@ -128,8 +130,12 @@ class Gateway:
                         raise
                     finally:
                         elapsed = int((self.cp.clock.monotonic() - start) * 1000)
-                        self._update((*key, no), state=outcome, elapsed_ms=elapsed,
-                                     error_code=None if outcome == "DONE" else outcome)
+                        error = None if outcome == "DONE" else outcome
+                        if isinstance(failure, ModelError):
+                            error = failure.cause
+                        elif isinstance(failure, (httpx.TransportError, TimeoutError)):
+                            error = "MODEL_" + type(failure).__name__.upper()
+                        self._update((*key, no), state=outcome, elapsed_ms=elapsed, error_code=error)
                         self.log.call(*key, no, request=request, response=raw, parsed=result,
                                       elapsed_ms=elapsed, outcome=outcome)
                         if self.journal:

@@ -150,7 +150,7 @@ class SubmissionService:
             if not committed:
                 self.release_source(generation)
 
-        if self.on_request and accepted.raw_body is not None and options.get("detailed_logs"):
+        if self.on_request and options:
             self._notify("request log", self.on_request, generation, accepted.raw_body)
         if old:
             self.release_source(old[0])

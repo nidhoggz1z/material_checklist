@@ -10,7 +10,9 @@ _CONTROLS = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
 
 class ModelError(RuntimeError):
-    pass
+    def __init__(self, code, *, cause=None):
+        super().__init__(code)
+        self.cause = cause or code
 
 
 def _skip_ws(text, pos):
@@ -182,17 +184,34 @@ def decode(response, validator):
     try:
         choice = response.json()["choices"][0]
         if choice["finish_reason"] != "stop":
-            raise ValueError("Incomplete answer")
+            cause = "MODEL_TRUNCATED" if choice["finish_reason"] == "length" else "MODEL_INCOMPLETE"
+            raise ModelError("MODEL_INVALID_RESPONSE", cause=cause)
         content = choice["message"]["content"]
+        if isinstance(content, list) and all(
+            isinstance(part, dict) and part.get("type") == "text" and isinstance(part.get("text"), str)
+            for part in content
+        ):
+            content = "".join(part["text"] for part in content)
         if not isinstance(content, str):
             raise TypeError("Expected text content")
-        match = _FENCE.fullmatch(content.strip())
-        raw = match.group(1) if match is not None else content
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ModelError("MODEL_INVALID_RESPONSE", cause="MODEL_INVALID_ENVELOPE") from exc
+
+    # Only strip a complete leading reasoning block. Never search arbitrary prose for JSON.
+    content = content.strip().removeprefix("\ufeff").lstrip()
+    if content.startswith("<think>") and "</think>" in content:
+        content = content.partition("</think>")[2].strip()
+    match = _FENCE.fullmatch(content)
+    raw = match.group(1) if match is not None else content
+    try:
         result = _loads(raw)
         validate(result, validator)
         return result
+    except json.JSONDecodeError as exc:
+        reason = f"MODEL_INVALID_JSON_L{exc.lineno}_C{exc.colno}"
+        raise ModelError("MODEL_INVALID_RESPONSE", cause=reason) from exc
     except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise ModelError("MODEL_INVALID_RESPONSE") from exc
+        raise ModelError("MODEL_INVALID_RESPONSE", cause="MODEL_INVALID_SCHEMA") from exc
 
 
 def reject(value):

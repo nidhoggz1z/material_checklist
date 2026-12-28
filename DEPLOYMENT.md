@@ -26,6 +26,14 @@ bash show.sh
 
 ---
 
+### 日志核对与权限
+
+- 宿主机默认目录为 `/data/deploy_material-checklist/runtime/production/logs`。启动前测试写入，启动后核对 `service.json` 和容器 `/health` 的 `instanceId`。执行 `bash show.sh` 可看实际挂载路径、镜像、实例和请求数。
+- 首次启动使用启动账号的主组，sudo 启动时取调用者主组。若以 root 直接部署，可用 `LOG_GROUP="$(id -gn ocr)" bash start.sh` 将读取权限给运维账号 ocr 所在主组（按现场授权选组）。下次沿用该组。父目录必须允许该组进入。日志目录 2750，文件 640，保留配置 600 和数据目录 700。升级首次迁移旧日志权限，跳过链接。
+- 用 Postman 向业务调用方实际配置的 `POST /api/v1/tasks` 发送 `application/json` 的 `[]`。应返回 422，不创建任务也不回调。核对响应头 `X-Checklist-Instance`、`/health` 中的 `instanceId` 和宿主机 `service.json`。同一进程的 `receivedSinceStart` 应增加，`YYYY-MM-DD/error.txt` 应出现 `HTTP_422`。若不一致，请核对端口、代理转发和负载均衡后端。
+- `/health` 的 `tasks` 是当前数据库任务状态计数，`storageReadable` 指示查询是否成功。缺字段回调计入 `rejected`，不会出现在 `FAILED` 列表。`receivedSinceStart` 在进程重启时清零。入口错误写入按日的 `error.txt`，不保存错误请求正文。
+- 受理后查看 `YYYYMMDD/任务号_时间/accepted.json`。结束后即使关闭详细日志，也会写 `00_运行总览.json` 和 `生成异常.json`。失败时查询 `GET /internal/v1/logs/{taskId}/errors`，`direct_cause` 包含模型 HTTP 状态、超时类型、截断标记或 JSON 行列，`stage` 和 `batch` 对应失败阶段和批次。
+
 ## 2. 准备内部离线交付（`huanban.tar`）
 
 在具备 Docker BuildKit 的 Linux 或 WSL 构建机运行，需提前准备一份含 `publication.json` 的规则版本目录：

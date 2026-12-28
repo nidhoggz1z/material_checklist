@@ -165,7 +165,7 @@ class Tuning:
     async def update(self, apply, **request):
         async with self.lock:
             plan, history = self.prepare_change(**request)
-            _atomic_text(self.path, json.dumps(history, ensure_ascii=False, indent=2, allow_nan=False))
+            _atomic_text(self.path, json.dumps(history, ensure_ascii=False, indent=2, allow_nan=False), private=True)
             self.current, self.history = plan, history
             apply(plan)
             return self.view()

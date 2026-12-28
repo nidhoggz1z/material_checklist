@@ -27,9 +27,27 @@ if [ ! -f "$deploy_dir/checklist.env" ] || [ ! -f "$deploy_dir/rules/publication
 fi
 deploy_dir=$(cd "$deploy_dir" && pwd)
 docker image inspect "${app_name}:${version}" >/dev/null
-mkdir -p "$deploy_dir/runtime/$environment"/{data,logs,rules,credentials}
+runtime="$deploy_dir/runtime"
+log_dir="$runtime/$environment/logs"
+for path in "$runtime" "$runtime/$environment" "$runtime/$environment/data" "$log_dir"; do
+    [[ ! -L "$path" ]] || { echo "Refusing symlink: $path" >&2; exit 1; }
+done
+mkdir -p "$runtime/$environment"/{data,logs,rules,credentials}
 config=(--env-file "$deploy_dir/checklist.env")
 if "$mineru"; then
+    # Keep an explicitly selected group on subsequent upgrades. sudo records the caller's group.
+    if [[ -n "${LOG_GROUP:-}" ]]; then
+        group_entry=$(getent group "$LOG_GROUP") || { echo "Unknown LOG_GROUP" >&2; exit 1; }
+        log_gid=$(cut -d: -f3 <<< "$group_entry")
+    elif [[ -g "$log_dir" ]]; then
+        log_gid=$(stat -c %g "$log_dir")
+    else
+        log_gid=${SUDO_GID:-$(id -g)}
+        if [[ "$log_gid" == 0 ]]; then log_gid=$(stat -c %g "$deploy_dir"); fi
+    fi
+    [[ "$log_gid" =~ ^[0-9]+$ ]] || exit 1
+    printf 'Host logs: %s (reader GID %s)\n' "$log_dir" "$log_gid"
+    if [[ "$log_gid" == 0 ]]; then echo 'Set LOG_GROUP to the operator group for non-root access.' >&2; fi
     config=(
         --mount "type=bind,source=$deploy_dir/checklist.env,target=/etc/checklist.env,readonly"
         -e CHECKLIST_CONFIG_FILE=/etc/checklist.env -e CHECKLIST_OCR_BACKEND=mineru
@@ -37,9 +55,13 @@ if "$mineru"; then
     )
     docker run --rm -i --network none "${config[@]}" \
         -e CHECKLIST_ENV="$environment" -e CHECKLIST_ROOT=/var/lib/checklist \
+        --mount "type=bind,source=$runtime,target=/var/lib/checklist" -e LOG_GID="$log_gid" \
         --mount "type=bind,source=$deploy_dir/credentials,target=/var/lib/checklist/$environment/credentials,readonly" \
         --entrypoint python "$app_name:$version" -B - <<'PY'
+import os
+import stat
 import sys
+import tempfile
 from checklist.ports import SystemClock
 from checklist.runtime_config import network_configuration
 from checklist.settings import Settings, service_environment
@@ -61,6 +83,36 @@ try:
     network_configuration(site, env, SystemClock())
     step = "MinerU 配置"
     create_ocr(site, env).prepare()
+    step = str(site.logs_dir)
+    gid = int(os.environ["LOG_GID"])
+    logs = site.logs_dir
+    if any(p.is_symlink() for p in (logs.parent, logs, site.data_dir)):
+        sys.exit("Refusing linked runtime directory")
+    site.data_dir.chmod(0o700)
+    for parent in (logs.parent.parent, logs.parent):
+        os.chown(parent, -1, gid)
+        parent.chmod(0o750)
+    # Migrate older owner-only logs once, without following symlinks or hard links.
+    if stat.S_IMODE(logs.stat().st_mode) != 0o2750 or logs.stat().st_gid != gid:
+        for base, dirs, files, fd in os.fwalk(logs, topdown=False, follow_symlinks=False):
+            for name in files:
+                info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    continue
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                with os.fdopen(os.open(name, flags, dir_fd=fd), "rb") as stream:
+                    if not os.path.samestat(info, os.fstat(stream.fileno())):
+                        sys.exit("Log changed during permission migration")
+                    os.fchown(stream.fileno(), -1, gid)
+                    os.fchmod(stream.fileno(), 0o640)
+            os.fchown(fd, -1, gid)
+            os.fchmod(fd, 0o2750)
+    with tempfile.NamedTemporaryFile(dir=logs) as probe:
+        probe.write(b"ok")
+        probe.flush()
+        os.fsync(probe.fileno())
+        if os.fstat(probe.fileno()).st_gid != gid:
+            sys.exit("Log directory does not inherit the reader group")
 except Exception as exc:
     sys.exit(f"检查失败，查看 {step} ({type(exc).__name__})")
 PY
@@ -91,7 +143,12 @@ docker run -d \
 if "$mineru"; then
     for ((i=0; i<60; i++)); do
         if docker exec "$app_name" python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/ready',timeout=2).close()" 2>/dev/null; then
-            echo "Ready on port $api_port"
+            instance=$(docker exec "$app_name" python -c "import json,urllib.request; print(json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3))['instanceId'])")
+            if [[ ! "$instance" =~ ^[0-9a-f]{32}$ ]] || ! grep -Fq "$instance" "$log_dir/service.json"; then
+                echo "Log mount verification failed: $log_dir/service.json. Check docker logs $app_name." >&2
+                exit 1
+            fi
+            echo "Ready on port $api_port. Instance $instance verified in $log_dir/service.json"
             exit 0
         fi
         sleep 2

@@ -4,8 +4,10 @@ import asyncio
 from copy import copy
 from contextlib import AsyncExitStack, asynccontextmanager
 from hashlib import sha256
+import json
 import logging
 import sqlite3
+from uuid import uuid4
 
 import httpx
 from fastapi import FastAPI
@@ -21,7 +23,7 @@ from checklist.delivery.outbox import Outbox
 from checklist.delivery.sender import Sender
 from checklist.diagnostics.errors import ProcessingFailure
 from checklist.diagnostics.events import EventLog
-from checklist.diagnostics.report import Diagnostics
+from checklist.diagnostics.report import Diagnostics, _atomic_text, local_path
 from checklist.diagnostics.retention import clean
 from checklist.jobs.artifacts import ArtifactCorrupt, FileArtifacts
 from checklist.jobs.checkpoints import Checkpoints
@@ -48,6 +50,9 @@ _LOGGER = logging.getLogger("checklist.app")
 class Runtime:
     def __init__(self, settings, clock):
         self.settings, self.clock = settings, clock
+        self.instance_id = uuid4().hex
+        self.log_ready = False
+        self.received = 0
         self.accepting = False
         self.db = self.service = self.config = None
         self.rule_version = self.rule_error = self.rule_checked_at = None
@@ -238,6 +243,15 @@ def create_app(settings=None, *, env=None, clock=None, transports=None, ocr_prov
                     runtime.tuning, runtime.apply = tuning, apply
                     retention_task = asyncio.create_task(_periodic(stop_rules, 3600, retention))
                     delivery = asyncio.create_task(_periodic(stop_delivery, poll_seconds, runtime.sender.once))
+                    try:
+                        marker = local_path(site.logs_dir, "service.json")
+                        _atomic_text(marker, json.dumps({
+                            "instanceId": runtime.instance_id, "environment": site.environment,
+                            "startedAt": clock.utc_ms(), "detailedLogsAtStartup": runtime.settings.detailed_logs,
+                        }, indent=2))
+                        runtime.log_ready = True
+                    except (OSError, ValueError) as exc:
+                        _LOGGER.error("Cannot write service.json under %s (%s)", site.logs_dir, type(exc).__name__)
                     runtime.accepting = True
                 yield
             finally:
@@ -268,6 +282,16 @@ def create_app(settings=None, *, env=None, clock=None, transports=None, ocr_prov
     app = FastAPI(title="Material Checklist Gateway", version="1.0.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None)
     app.state.runtime = Runtime(settings if settings is not None else Settings.from_env({}), clock)
+    @app.middleware("http")
+    async def identify_instance(request, call_next):
+        response = await call_next(request)
+        runtime = app.state.runtime
+        response.headers["X-Checklist-Instance"] = runtime.instance_id
+        if request.method == "POST" and response.status_code in (404, 405) and hasattr(runtime, "log"):
+            await asyncio.to_thread(runtime.log.summary, uuid4().hex, "admission",
+                                    f"HTTP_{response.status_code}", error=True)
+        return response
+
     app.include_router(task_router())
     app.include_router(health_router)
 

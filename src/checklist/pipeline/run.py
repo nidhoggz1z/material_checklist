@@ -50,17 +50,25 @@ async def run(job, prepare, generate, *, log=None):
             code, message = str(exc), "材料判断服务返回异常"
         elif isinstance(exc,(ArtifactCorrupt,KeyError)):
             code, message = "SNAPSHOT_INVALID", "任务快照不可用"
-        logging.getLogger(__name__).error("Generation %s failed (%s, %s)",job.claim.generation_id,
-                                          code,type(exc).__name__)
+        model_failure = isinstance(exc, ModelError)
+        cause = exc.cause if model_failure else type(exc).__name__
+        logging.getLogger(__name__).error("Generation %s failed (%s, %s, stage=%s, batch=%s)",
+                                          job.claim.generation_id, code, cause,
+                                          getattr(exc, "node", None), getattr(exc, "batch", None))
         if queue.fail(job.claim,code,message) and log is not None:
             with queue.db.read() as conn:
                 row = conn.execute("SELECT stage FROM submissions WHERE generation_id=?",
                                    (job.claim.generation_id,)).fetchone()
             stage = row["stage"] if row and row["stage"] else "prepare"
-            direct_cause = str(exc) if isinstance(exc, ProcessingFailure) else type(exc).__name__
+            stage = getattr(exc, "node", stage)
+            direct_cause = str(exc) if isinstance(exc, ProcessingFailure) else cause
             if getattr(exc, "http_status", None) is not None:
                 direct_cause = f"{direct_cause} (HTTP {exc.http_status})"
-            incident = Incident(code, direct_cause,
-                                None, "核对当前阶段的输入、规则快照与调用记录", message, False,
+            suggestion = "核对当前阶段的输入、规则快照与调用记录"
+            if model_failure:
+                suggestion = "检查模型连接、超时和 HTTP 状态码"
+                if cause.startswith(("MODEL_INVALID", "MODEL_TRUNCATED", "MODEL_INCOMPLETE")):
+                    suggestion = "检查该批次模型返回的 JSON、字段结构和输出长度限制"
+            incident = Incident(code, direct_cause, None, suggestion, message, False,
                                 business_impact="本次生成失败", action="已提交失败终态", outcome="FAILED")
             log.error(job.claim.generation_id, stage, job.claim.round_number, incident, exc)

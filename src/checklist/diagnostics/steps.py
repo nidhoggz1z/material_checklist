@@ -77,7 +77,20 @@ def step_files(snapshot):
             add("callback","输出",{path:item})
     add("callback","输入",docs.get("final/callback.json"))
     if snapshot.manifest.get("reason") and not errors:
-        errors.append({"code":snapshot.manifest["reason"], "message":docs.get("final/callback.json",{}).get("errorMsg")})
+        fallback = {"code":snapshot.manifest["reason"], "message":docs.get("final/callback.json",{}).get("errorMsg")}
+        # Timing rows survive a missing event file and contain no model payloads.
+        if snapshot.manifest["reason"].startswith("MODEL_"):
+            latest = {}
+            for path, item in docs.items():
+                parts = path.split("/")
+                if len(parts) == 7 and parts[2] == "calls" and parts[-1] == "timing.json":
+                    latest[tuple(parts[1:5])] = (parts, item)
+            for parts, item in latest.values():
+                if item["state"] in ("FAILED", "INVALID", "TRANSIENT"):
+                    errors.append(dict(fallback, stage=parts[3], batch=parts[4], round=int(parts[1]),
+                                       direct_cause=item["error_code"], attempt=int(parts[5])))
+        if not errors:
+            errors.append(fallback)
     result.update({"00_运行总览.json":snapshot.manifest, "材料清单.json":docs.get("final/materials.json",[]),
                    "生成异常.json":errors, "回调报文.json":docs.get("final/callback.json",{})})
     result = readable(result)

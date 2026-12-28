@@ -59,7 +59,14 @@ class EventLog:
         record = dict(timestamp=now.isoformat(timespec="milliseconds"),
                       generationId=_component(generation), stage=_component(stage),
                       outcome=_component(outcome), elapsedMs=int(elapsed_ms))
-        target = self.logs / now.date().isoformat() / ("error.txt" if error else "application.txt")
+        if stage == "admission" and error:
+            record["requestId"] = record.pop("generationId")
+        from .report import local_path
+        try:
+            target = local_path(self.logs, now.date().isoformat(), "error.txt" if error else "application.txt")
+        except ValueError:
+            _LOGGER.warning("Unsafe operational log path")
+            return False
         try:
             with self._lock:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -67,7 +74,7 @@ class EventLog:
                     stream.write(json.dumps(record, ensure_ascii=False) + "\n")
             return True
         except OSError as exc:
-            _LOGGER.warning("Operational log unavailable (%s)", type(exc).__name__)
+            _LOGGER.warning("Operational log unavailable at %s (%s)", target, type(exc).__name__)
             return False
 
     def call(self, generation: str, round_number: int, stage: str, batch: str, call_no: int,
@@ -108,6 +115,8 @@ class EventLog:
         identifier = uuid4().hex
         record = dict(asdict(incident), eventId=identifier, stage=stage, round=round_number,
                       generationId=generation, timestamp=self.clock.utc_ms(), chain=error_chain(exception))
+        if getattr(exception, "batch", None) is not None:
+            record["batch"] = exception.batch
         return self._event(generation, ("errors", f"{identifier}.json"), record) and started_logging
 
     def _event(self, generation, relative, record):
@@ -128,6 +137,7 @@ class EventLog:
 
     @staticmethod
     def _write_record(target: Path, record: object) -> None:
+        from .report import _share_log_file
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = None
         try:
@@ -135,6 +145,7 @@ class EventLog:
                 temporary = Path(handle.name)
                 json.dump(readable(record), handle, ensure_ascii=False, allow_nan=False, indent=2)
                 handle.flush()
+                _share_log_file(handle, target.parent)
                 os.fsync(handle.fileno())
             os.link(temporary, target)
         finally:

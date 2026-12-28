@@ -23,7 +23,10 @@ class DockerDeploymentTests(unittest.TestCase):
         (self.context / "requirements-linux-amd64.txt").write_bytes(b"lock")
         self.seal(self.context / "requirements-linux-amd64.txt", self.context / "SHA256SUMS")
         self.rules = self.root / "approved-rules.tar"
-        self.rules.write_bytes(b"approved")
+        marker = self.root / "publication.json"
+        marker.write_text("{}")
+        with tarfile.open(self.rules, "w") as archive:
+            archive.add(marker, arcname="publication.json")
         self.seal(self.rules, self.rules.with_suffix(".tar.sha256"))
         (self.root / "list").mkdir()
         (self.root / "list/真实材料清单.docx").write_bytes(b"PRIVATE")
@@ -43,6 +46,10 @@ printf '%s\n' "$*" >> "$DOCKER_TEST_LOG"
 if [ "$1" = save ]; then
     printf 'fake image contents'
     [ "${FAIL_SAVE:-0}" != 1 ] || exit 7
+elif [ "$1 $2" = "container inspect" ]; then
+    exit 1
+elif [ "$1" = exec ] && [[ "$*" == *instanceId* ]]; then
+    printf '%s\\n' "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" | tee "$DEPLOY_DIR/runtime/production/logs/service.json"
 elif [ "$1 $2" = "image inspect" ]; then
     printf '%s\\n' "${INSPECT_ID:-sha256:local}"
 fi
@@ -75,6 +82,26 @@ fi
         data.mkdir(parents=True)
         (data / "state.sqlite").write_bytes(b"KEEP_DATA")
 
+    def test_shared_log_group_reads_atomic_files_but_not_runtime_config(self):
+        from checklist.diagnostics.report import _atomic_text
+        from checklist.diagnostics.events import EventLog
+        root = self.root / "logs"
+        root.mkdir()
+        root.chmod(0o2750)
+        old = os.umask(0o027)
+        try:
+            target = root / "day" / "task" / "manifest.json"
+            _atomic_text(target, "{}")
+            EventLog._write_record(target.parent / "event.json", {})
+            config = self.root / "data" / "runtime.json"
+            _atomic_text(config, "{}")
+        finally:
+            os.umask(old)
+        self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(target.parent.stat().st_mode & 0o2777, 0o2750)
+        for path in target.parent.iterdir():
+            self.assertEqual(path.stat().st_mode & 0o777, 0o640)
+
     def test_start_missing_config_keeps_existing_container(self):
         result = self.run_script("start.sh")
         self.assertNotEqual(result.returncode, 0)
@@ -96,6 +123,11 @@ fi
         self.assertIn("load -i file-retrieval-2.2.tar.gz", calls)
         self.assertIn("file-retrieval:2.2", calls)
         self.assertEqual((self.deploy / "image.version").read_text().strip(), "2.2")
+        self.assertNotIn("run -d", calls)
+        result = self.run_script("start.sh", self.deploy)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("verified in", result.stdout)
+        calls = self.log.read_text()
         self.assertIn("-p 18008:8000", calls)
         self.assertIn("target=/var/lib/checklist/production/rules,readonly", calls)
         self.assertIn("target=/var/lib/checklist/production/credentials,readonly", calls)
@@ -115,7 +147,7 @@ fi
                              (self.root / "deploy/config.mineru.env.example").read_bytes())
             self.assertEqual(archive.extractfile("image.version").read(), b"2.2\n")
             self.assertIn("rollback.sh", names)
-            self.assertEqual(archive.extractfile("internal/rules.tar").read(), b"approved")
+            self.assertEqual(archive.extractfile("internal/rules.tar").read(), self.rules.read_bytes())
             self.assertEqual(archive.extractfile("internal/wheelhouse/httpx.whl").read(), b"wheel")
         checks = subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=output, capture_output=True)
         self.assertEqual(checks.returncode, 0, checks.stderr)
@@ -141,7 +173,10 @@ fi
         self.env["INSPECT_ID"] = "sha256:" + config
         self.assertEqual(self.run_script("release.sh", where).returncode, 0)
         self.env.pop("INSPECT_ID")
-        self.configured(where)
+        self.assertEqual((where / "rules/publication.json").read_text(), "{}")
+        (where / "rules/publication.json").write_bytes(b"KEEP_RULES")
+        (where / "runtime/production/data").mkdir(parents=True)
+        (where / "runtime/production/data/state.sqlite").write_bytes(b"KEEP_DATA")
         with tarfile.open(package) as archive:
             archive.extractall(where, filter="data")
         result = self.run_script("release.sh", where)

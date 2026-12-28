@@ -133,6 +133,18 @@ class GatewayTests(EngineCase):
             with self.assertRaises(self.m.ModelError):
                 await self.gateway.call(self.job, "word_decide", f"b{i}", {}, list)
 
+    async def test_model_envelopes_require_one_complete_answer(self):
+        for i, content in enumerate(("\ufeff<think>analysis []</think>\n```json\n[]\n```",
+                                     [{"type": "text", "text": "```json\n[]\n```"}])):
+            self.script = [content, content]
+            self.assertEqual(await self.gateway.call(self.job, "approval_facts", f"ok{i}", {}, list), [])
+            self.assertEqual(len(self.script), 1)
+        for i, content in enumerate(("<think>[]", "[] []", "<think>x</think>解释\n[]", "cut",
+                                     [{"type": "image", "text": "[]"}])):
+            self.script = [content, content]
+            with self.assertRaises(self.m.ModelError):
+                await self.gateway.call(self.job, "approval_facts", f"bad{i}", {}, list)
+
     async def test_cancel_releases_slot(self):
         task = asyncio.create_task(self.gateway.call(self.job, "grc_decide", "a", {}, list))
         await asyncio.sleep(.005)

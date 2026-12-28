@@ -99,10 +99,14 @@ class Diagnostics:
 
     def record_request(self, generation, body):
         """Keep the original bytes in the expiring task log only, never in replay artifacts."""
+        self.log.summary(generation, "admission", "ACCEPTED")
         with self.lock:
             folder, detailed = self.log.folder(generation)
-            if detailed:
+            if detailed and body is not None:
                 _atomic_bytes(local_path(folder, REQUEST_INPUT), body)
+            _atomic_text(local_path(folder, "accepted.json"), json.dumps({
+                "generationId": generation, "detailed": detailed, "timestamp": self.log.clock.utc_ms(),
+            }))
 
     def delivery(self, lease, body, response):
         with self.db.read() as conn:
@@ -288,8 +292,11 @@ class Diagnostics:
             snapshot = self.snapshot(generation)
             report = snapshot.report
             folder = self.log.path(generation)
-            if self.log.db is not None and snapshot.manifest["detailed"]:
-                for name, value in step_files(snapshot).items():
+            if self.log.db is not None:
+                views = step_files(snapshot)
+                if not snapshot.manifest["detailed"]:
+                    views = {name: views[name] for name in ("00_运行总览.json", "生成异常.json")}
+                for name, value in views.items():
                     if name == REQUEST_INPUT:
                         continue  # Never replace the received bytes with a reconstructed snapshot.
                     _atomic_text(local_path(folder, name), json.dumps(value, ensure_ascii=False, indent=2))
@@ -303,17 +310,25 @@ class Diagnostics:
             return report_path
 
 
-def _atomic_text(path, text):
-    _atomic_bytes(path, text.encode("utf-8"))
+def _share_log_file(stream, directory):
+    # Docker marks only the log tree setgid. Temporary files default to owner-only.
+    if os.name == "posix" and directory.stat().st_mode & 0o2000:
+        os.fchmod(stream.fileno(), 0o640)
 
 
-def _atomic_bytes(path, data):
+def _atomic_text(path, text, *, private=False):
+    _atomic_bytes(path, text.encode("utf-8"), private=private)
+
+
+def _atomic_bytes(path, data, *, private=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     name = None
     try:
         with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="wb") as stream:
             name = stream.name
             stream.write(data)
+            if not private:
+                _share_log_file(stream, path.parent)
         os.replace(name, path)
     finally:
         if name is not None:
