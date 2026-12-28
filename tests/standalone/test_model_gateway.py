@@ -88,6 +88,51 @@ class GatewayTests(EngineCase):
             self.assertEqual(await self.gateway.call(self.job, "approval_facts", f"f{i}", {}, list), payload)
             self.assertEqual(len(self.requests) - start, 1)
 
+    async def test_unescaped_inner_quotes_and_escapes_in_json_strings_are_recovered(self):
+        rule_id = '["WORD","' + "a" * 64 + '",1,157]'
+        cases = [
+            (
+                '```json\n[\n'
+                '  {\n'
+                f'    "key": {json.dumps(rule_id)},\n'
+                '    "action": "EXCLUDE",\n'
+                '    "reason": "该材料适用条件为"纸质银票贴现时提供"，当前产品为银行承兑汇票，非贴现业务。"\n'
+                '  },\n'
+                '  {\n'
+                f'    "key": [{json.dumps(rule_id)},"签约、放款","BUSINESS","BUSINESS"],\n'
+                '    "action": "UNKNOWN",\n'
+                '    "reason": "条件为"A", "B"时提供，原文含{"注"}，且末尾为"纸质银票贴现时提供""\n'
+                '  }\n'
+                ']\n```',
+                [
+                    {
+                        "key": rule_id,
+                        "action": "EXCLUDE",
+                        "reason": '该材料适用条件为"纸质银票贴现时提供"，当前产品为银行承兑汇票，非贴现业务。',
+                    },
+                    {
+                        "key": [rule_id, "签约、放款", "BUSINESS", "BUSINESS"],
+                        "action": "UNKNOWN",
+                        "reason": '条件为"A", "B"时提供，原文含{"注"}，且末尾为"纸质银票贴现时提供"',
+                    },
+                ],
+            ),
+            (
+                '[{"quote": "占比50\\%，路径C:\\\\dir\\\\"子目录"\n第二行\\u4e2d\\user", "reason": ""}]',
+                [{"quote": '占比50\\%，路径C:\\dir\\"子目录"\n第二行中\\user', "reason": ""}],
+            ),
+        ]
+        for i, (content, expected) in enumerate(cases):
+            self.script = [content]
+            start = len(self.requests)
+            self.assertEqual(await self.gateway.call(self.job, "word_decide", f"q{i}", {}, list), expected)
+            self.assertEqual(len(self.requests) - start, 1)
+
+        for i, broken in enumerate(('[{"a": "unterminated}]', '[{"a": 1,}]', '[NaN]', '[\n{"bad":]')):
+            self.script = [broken, broken]
+            with self.assertRaises(self.m.ModelError):
+                await self.gateway.call(self.job, "word_decide", f"b{i}", {}, list)
+
     async def test_cancel_releases_slot(self):
         task = asyncio.create_task(self.gateway.call(self.job, "grc_decide", "a", {}, list))
         await asyncio.sleep(.005)

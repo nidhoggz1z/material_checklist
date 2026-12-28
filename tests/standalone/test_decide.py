@@ -42,3 +42,26 @@ class Tests(unittest.IsolatedAsyncioTestCase):
             self.m.partition([dict(key=["a"]*4,text="x"*500)],{},10,100,1000)
         with self.assertRaises(ValueError):
             self.m.partition([dict(key=["a"]*4)],{},10,1000,1)
+
+    def test_bind_normalizes_unambiguous_rule_keys_and_rejects_ambiguous_or_invalid_rows(self):
+        rule1 = '["WORD","' + "a" * 64 + '",1,147]'
+        rule2 = '["WORD","' + "a" * 64 + '",1,148]'
+        full1 = [rule1, "签约、放款", "BUSINESS", "BUSINESS"]
+        full2_a = [rule2, "签约、放款", "R2", "C1"]
+        full2_b = [rule2, "签约、放款", "R3", "C2"]
+        payload = {"items": [{"key": full1}, {"key": full2_a}, {"key": full2_b}]}
+
+        rows = [
+            {"key": rule1, "action": "UNKNOWN", "reason": "仅返回规则键字符串"},
+            {"key": ["WORD", "a" * 64, 1, 147], "action": "exclude", "reason": "解析后的规则键数组"},
+            {"key": [["WORD", "a" * 64, 1, 148], "签约、放款", "R2", "C1"], "action": "KEEP", "reason": "首元素展开"},
+            {"key": ['["WORD", "' + "a" * 64 + '", 1, 148]', "签约、放款", "R3", "C2"], "action": "KEEP", "reason": "带空格"},
+            {"key": rule2, "action": "KEEP", "reason": "多对象规则仅给规则键有歧义"},
+            {"key": [rule1, "签约、放款", "OTHER_OWNER", "BUSINESS"], "action": "KEEP", "reason": "对象错误"},
+            {"key": full1, "action": "INVALID_ACTION", "reason": "非法枚举"},
+            "not-a-dict",
+        ]
+        bound, unmapped = self.m.bind(rows, payload)
+        self.assertEqual([r["key"] for r in bound], [full1, full1, full2_a, full2_b])
+        self.assertEqual([r["action"] for r in bound], ["UNKNOWN", "EXCLUDE", "KEEP", "KEEP"])
+        self.assertEqual(len(unmapped), 4)

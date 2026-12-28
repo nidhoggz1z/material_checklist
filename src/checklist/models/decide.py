@@ -1,9 +1,13 @@
 import asyncio
+from collections import defaultdict
 from dataclasses import dataclass, field
+import json
 
 from checklist.domain.predicates import cp_material, equipment_material, personal_guarantee_material
 from .batches import partition
 from .profiles import DEFAULT_MAX_TOKENS
+
+_ACTIONS = {"KEEP", "EXCLUDE", "UNKNOWN"}
 
 
 @dataclass
@@ -14,16 +18,80 @@ class Decisions:
     status: dict = field(default_factory=dict)
 
 
+def _resolve_key(raw_key, keys, by_rule):
+    if isinstance(raw_key, list):
+        if len(raw_key) != 4:
+            return None
+        if all(isinstance(part, str) for part in raw_key):
+            candidate = tuple(raw_key)
+            if candidate in keys:
+                return list(candidate)
+            if raw_key[0].lstrip().startswith("["):
+                try:
+                    parsed = json.loads(raw_key[0])
+                except ValueError:
+                    return None
+                if isinstance(parsed, list):
+                    encoded = json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
+                    candidate = (encoded, *raw_key[1:])
+                    if candidate in keys:
+                        return list(candidate)
+            return None
+        if isinstance(raw_key[0], list) and all(isinstance(part, str) for part in raw_key[1:]):
+            encoded = json.dumps(raw_key[0], ensure_ascii=False, separators=(",", ":"))
+            candidate = (encoded, *raw_key[1:])
+            if candidate in keys:
+                return list(candidate)
+            return None
+        if raw_key[0] in ("WORD", "GRC"):
+            encoded = json.dumps(raw_key, ensure_ascii=False, separators=(",", ":"))
+            matches = by_rule.get(encoded, ())
+            if len(matches) == 1:
+                return list(matches[0])
+        return None
+    if isinstance(raw_key, str):
+        matches = by_rule.get(raw_key, ())
+        if len(matches) == 1:
+            return list(matches[0])
+        stripped = raw_key.strip()
+        if stripped.startswith("["):
+            try:
+                parsed = json.loads(stripped)
+            except ValueError:
+                return None
+            if isinstance(parsed, list):
+                return _resolve_key(parsed, keys, by_rule)
+    return None
+
+
 def bind(rows, payload):
     # The source key is the join key to a rule and its material owner.
-    keys = {tuple(item["key"]) for item in payload["items"]}
+    keys = set()
+    by_rule = defaultdict(list)
+    for item in payload["items"]:
+        key = tuple(item["key"])
+        keys.add(key)
+        by_rule[key[0]].append(key)
     bound, unmapped = [], []
     for row in rows:
-        key = row.get("key")
-        if isinstance(key, list) and tuple(key) in keys:
+        if not isinstance(row, dict):
+            unmapped.append(row)
+            continue
+        action = row.get("action")
+        if not isinstance(action, str):
+            unmapped.append(row)
+            continue
+        normalized_action = action.strip().upper()
+        if normalized_action not in _ACTIONS:
+            unmapped.append(row)
+            continue
+        resolved = _resolve_key(row.get("key"), keys, by_rule)
+        if resolved is None:
+            unmapped.append(row)
+        elif resolved == row.get("key") and normalized_action == action:
             bound.append(row)
         else:
-            unmapped.append(row)
+            bound.append(dict(row, key=resolved, action=normalized_action))
     return bound, unmapped
 
 
