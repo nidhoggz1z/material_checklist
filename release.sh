@@ -37,6 +37,11 @@ if "$mineru"; then
     mkdir -p "$deploy_dir"/{credentials,runtime,rules}
     if [[ -z "$(ls -A "$deploy_dir/rules")" ]]; then
         tar --no-same-owner -xf internal/rules.tar -C "$deploy_dir/rules"
+    elif [[ -f "$deploy_dir/rules/publication.json" ]]; then
+        docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --mount "type=bind,source=$script_dir/internal/rules.tar,target=/tmp/rules.tar,readonly" \
+            --mount "type=bind,source=$deploy_dir/rules,target=/rules" \
+            "$app_name:$version" python -B -m checklist.catalog.upgrade
     fi
     [[ -f "$deploy_dir/rules/publication.json" ]] || { echo "Incomplete rules preserved, check $deploy_dir/rules" >&2; exit 1; }
     if [[ ! -e "$deploy_dir/checklist.env" ]]; then

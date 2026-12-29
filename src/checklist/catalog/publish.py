@@ -12,6 +12,7 @@ import stat
 from phrase_rules import FILENAME
 
 from .inventory import RuleLayoutError, index_word, source_identity
+from .mapping import MAPPING, MappingError, product_templates
 from .phrases import PhraseLayoutError, index_phrases
 from .versions import PublicationError, RuleVersions
 
@@ -71,7 +72,9 @@ def _file_names(root: Path) -> list[str]:
         for child in (Path(directory) / name for name in (*subdirs, *names)):
             _assert_regular_path(root, child.relative_to(root).as_posix())
         for name in names:
-            if not name.startswith("~$") and (name.endswith("材料清单.docx") or name == FILENAME):
+            if Path(directory) == root and name == MAPPING:
+                files.append(name)
+            elif not name.startswith("~$") and (name.endswith("材料清单.docx") or name == FILENAME):
                 files.append((Path(directory) / name).relative_to(root).as_posix())
     return sorted(files)
 
@@ -114,6 +117,8 @@ def _build_indexes(raw_files: dict[str, bytes]) -> dict:
     identities = {"WORD": set(), "GRC": set()}
     for name, raw in raw_files.items():
         filename = PurePosixPath(name).name
+        if name == MAPPING:
+            continue
         if filename == FILENAME:
             if indexes["phrases"] is not None:
                 raise PublicationError("Duplicate phrase workbook")
@@ -129,7 +134,9 @@ def _build_indexes(raw_files: dict[str, bytes]) -> dict:
             raise PublicationError("Unsupported rule entry in manifest")
     if not indexes["word"] or not indexes["grc"] or indexes["phrases"] is None:
         raise PublicationError("Incomplete Word, GRC and phrase rule set")
-    # Independent GRC files are indexed even when no Word product selects them.
+    if MAPPING in raw_files:
+        indexes["product_templates"] = product_templates(
+            raw_files[MAPPING], {row["product"] for row in indexes["word"]})
     return indexes
 
 
@@ -150,10 +157,15 @@ class Publisher:
             raw_files = {}
             for entry in manifest["files"]:
                 raw = _read_file(root, entry["path"])
-                if len(raw) != entry["size"] or sha256(raw).hexdigest() != entry["sha256"]:
+                if entry["path"] == MAPPING:
+                    # Only this declared workbook can change independently of the marker.
+                    entry.update(size=len(raw), sha256=sha256(raw).hexdigest())
+                elif len(raw) != entry["size"] or sha256(raw).hexdigest() != entry["sha256"]:
                     raise PublicationError(f"Rule input digest mismatch: {entry['path']}")
                 raw_files[entry["path"]] = raw
             indexes = _build_indexes(raw_files)
+            if MAPPING in raw_files and raw_files[MAPPING] != _read_file(root, MAPPING):
+                raise MappingError("映射表在加载时发生变化，将重试")
             if marker != _read_file(root, MARKER):
                 raise PublicationError("Rule publication marker changed during indexing")
             return self.versions.publish(manifest, indexes, raw_files)
@@ -169,7 +181,7 @@ class Publisher:
 
     @staticmethod
     def _invalid(error: Exception) -> PublicationError:
-        _LOGGER.warning("Rule publication failed (%s)", type(error).__name__)
+        _LOGGER.warning("Rule publication failed (%s)", error if isinstance(error, MappingError) else type(error).__name__)
         if isinstance(error, (PublicationError, RuleLayoutError, PhraseLayoutError)):
             return PublicationError(str(error))
         return PublicationError(f"Rule update unavailable ({type(error).__name__})")

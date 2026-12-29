@@ -30,9 +30,11 @@ src/**
 !src/checklist/catalog/__init__.py
 !src/checklist/catalog/docx.py
 !src/checklist/catalog/inventory.py
+!src/checklist/catalog/mapping.py
 !src/checklist/catalog/phrases.py
 !src/checklist/catalog/publish.py
 !src/checklist/catalog/select.py
+!src/checklist/catalog/upgrade.py
 !src/checklist/catalog/versions.py
 !src/checklist/cli/__init__.py
 !src/checklist/cli/__main__.py

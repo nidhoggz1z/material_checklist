@@ -26,6 +26,14 @@ bash show.sh
 
 ---
 
+### 更新产品模板映射
+
+宿主机文件为 `/data/deploy_material-checklist/rules/产品模板映射表.xlsx`。首次升级运行 `bash release.sh` 会补齐缺少的映射表和补充 GRC 清单，保留已有文件。随后在部署目录执行 `bash start.sh`。
+
+1. 只保留一个工作表，首行依次为“产品名称”“中间态产品模板”。每行填写两个文本值，产品名称唯一。模板填 Word 清单文件名去掉“材料清单.docx”后的名称。要让某个产品走兜底，删除对应整行。
+2. 保存后替换原文件。服务默认每 30 秒检查一次，新版本仅用于新受理任务，无需重启。重复产品、空缺、公式、模板不存在等错误会使整次更新失效，原有效版本继续使用。通过 `GET /health` 查看 `ruleVersion` 和 `ruleError`，校验失败时在容器日志中查找行号。
+3. 详细日志 `06_产品匹配_输出.json` 中，`matchMethod` 依次可能为查表、同名 Word、模型同义匹配、通用兜底（`mapping`、`exact`、`model`、`generic`）。`grcMethod` 表示按原产品、按模板或无文件（`product`、`template`、`none`）。`word` 和 `grc` 记录实际清单。
+
 ### 日志核对与权限
 
 - 宿主机默认目录为 `/data/deploy_material-checklist/runtime/production/logs`。启动前测试写入，启动后核对 `service.json` 和容器 `/health` 的 `instanceId`。执行 `bash show.sh` 可看实际挂载路径、镜像、实例和请求数。

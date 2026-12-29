@@ -46,6 +46,61 @@ class VersionTests(OfflineTestCase):
         marker = self.manifest_for(self.source) if document is None else document
         (self.source / self.marker).write_text(json.dumps(marker, ensure_ascii=False), encoding="utf-8")
 
+    def mapping(self, *rows):
+        from openpyxl import Workbook
+        book = Workbook()
+        book.active.append(["产品名称", "中间态产品模板"])
+        for row in rows:
+            book.active.append(row)
+        book.save(self.source / "产品模板映射表.xlsx")
+        book.close()
+
+    def test_mapping_edit_without_marker_preserves_bound_versions(self):
+        self.populate()
+        self.mapping((" 甲 ", "示例"))
+        self.set_marker()
+        first = self.publisher.detect(self.source)
+        for rows in [[], [("甲", "未知")], [("甲", "")], [("甲", "示例"), ("甲 ", "示例")],
+                     [("=1", "示例")], [("乙", "示例", "多余")]]:
+            self.mapping(*rows)
+            with self.assertLogs("checklist.catalog", level="WARNING"), self.assertRaises(self.error):
+                self.publisher.detect(self.source)
+            self.assertEqual(self.rules.active_version(), first)
+        self.mapping(("乙", "示例"))
+        second = self.publisher.detect(self.source)
+        self.assertNotEqual(first, second)
+        self.assertEqual(self.rules.load(first).indexes["product_templates"], {"甲": "示例"})
+        self.assertEqual(self.rules.load(second).indexes["product_templates"], {"乙": "示例"})
+
+    def test_upgrade_adds_only_supplements_and_preserves_site_edits(self):
+        from checklist.catalog.upgrade import upgrade
+        from deploy.build_offline import rule_archive
+        self.populate()
+        self.set_marker()
+        site = self.source
+        original = (site / self.name).read_bytes()
+        self.source = self.root / "packaged"
+        self.source.mkdir()
+        self.populate()
+        (self.source / self.name).write_bytes(rule_document("不应覆盖"))
+        self.mapping(("旧名称", "示例"))
+        (self.source / "补充GRC").mkdir()
+        extra = "补充GRC/甲GRC材料清单.docx"
+        (self.source / extra).write_bytes(grc_document())
+        self.set_marker()
+        archive = self.root / "rules.tar"
+        self.mapping(("甲", "示例"))
+        rule_archive(self.source, archive)
+        upgrade(site, archive)
+        self.assertEqual(self.rules.load(self.publisher.detect(site)).indexes["product_templates"], {"甲": "示例"})
+        self.assertTrue((site / extra).exists())
+        self.assertEqual((site / self.name).read_bytes(), original)
+        self.source = site
+        self.mapping(("乙", "示例"))
+        upgrade(site, archive)
+        version = self.publisher.detect(site)
+        self.assertEqual(self.rules.load(version).indexes["product_templates"], {"乙": "示例"})
+
     def test_partial_update_keeps_active_and_valid_manifest_switches_once(self):
         self.assertIsNone(self.publisher.detect(self.source))
         self.assertIsNone(self.rules.active_version())

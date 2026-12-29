@@ -31,6 +31,39 @@ class OperationsTests(OfflineTestCase):
         self.site = Site(self.root)
         self.site.publish_rules()
 
+    def test_mapping_refresh_and_template_grc_logged_on_model_failure(self):
+        from openpyxl import Workbook
+        site = self.site
+        mapping = site.settings.rules_dir / "产品模板映射表.xlsx"
+        def write(template):
+            book = Workbook()
+            book.active.append(["产品名称", "中间态产品模板"])
+            book.active.append(["测试产品", template])
+            book.save(mapping)
+            book.close()
+        write("示例产品")
+        site.publish_rules()
+        site.wait_images.set()
+        site.transports["model"] = httpx.MockTransport(lambda request: httpx.Response(503))
+        with TestClient(site.app()) as api:
+            version = api.get("/health").json()["ruleVersion"]
+            self.assertTrue(version)
+            write("不存在")
+            wait_for(lambda: api.get("/health").json()["ruleError"] == "RULE_LAYOUT_INVALID")
+            self.assertEqual(api.get("/health").json()["ruleVersion"], version)
+            write(" 示例产品 ")
+            wait_for(lambda: api.get("/health").json()["ruleVersion"] != version)
+            self.assertIsNone(api.get("/health").json()["ruleError"])
+            api.post("/api/v1/tasks", json=sample(taskId="mapping", aspdNm="测试产品"))
+            wait_for(lambda: site.callbacks)
+            folder = site.settings.logs_dir / api.get(LOGS+"/mapping").json()["folder"]
+            path = folder / "06_产品匹配_输出.json"
+            wait_for(path.exists)
+            record = json.loads(path.read_bytes())[0]
+            self.assertEqual((record["product"], record["matchMethod"], record["template"]),
+                             ("测试产品", "mapping", "示例产品"))
+            self.assertEqual((record["grcMethod"], record["grc"]), ("template", "示例产品GRC材料清单.docx"))
+
     def test_anonymous_operations_access_and_no_arbitrary_config(self):
         with TestClient(self.site.app()) as api:
             self.assertEqual(api.get(LOGS).status_code, 200)

@@ -155,13 +155,22 @@ def download_wheels(output, base, mineru=False):
 def rule_archive(source, output):
     import sys
     sys.path.insert(0, str(ROOT / "src"))
-    from checklist.catalog.publish import MARKER, _from_directory
+    from checklist.catalog.publish import MARKER, MAPPING, _build_indexes, _from_directory, _manifest
 
     marker = regular(source, MARKER).read_bytes()
     manifest, files = _from_directory(source)
     if not files:
         raise ValueError("Rule inventory is empty")
-    if json.loads(marker) != manifest:
+    declared = _manifest(marker)
+    if MAPPING in files:
+        # Freeze the site's current editable workbook, retaining all other checksums.
+        current = next(row for row in manifest["files"] if row["path"] == MAPPING)
+        for row in declared["files"]:
+            if row["path"] == MAPPING:
+                row.update(current)
+        _build_indexes(files)
+        marker = json.dumps(declared, ensure_ascii=False, indent=2).encode()
+    if declared != manifest:
         raise ValueError("Rule files do not match the published version marker")
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as staging:

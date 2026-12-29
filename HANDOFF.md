@@ -71,7 +71,7 @@ $section = 3
 ### 本机实际文件位置
 
 - 双击脚本直接导入相邻仓库的 `src`。它不在本仓库 Git 目录内，修改不会随仓库提交或进入源码包。使用者说“本机点开始测试”时，先查该脚本。配置入口为 `[本地]`、`[模型]`、`[影像]`、`[回调]` 和 `[MineruModel]`，旧 YAML 有兼容路径。解析见 [tools/mineru_config.py](tools/mineru_config.py) 和 [OCR 后端说明](docs/sdd/standalone/ocr-backends.md)。
-- 本机规则目录是 `D:\10月重点项目\document_list_generat\dist\s35\rules`。交接时子目录 `rules\` 有 76 份 Word，`GRC材料清单\` 有 26 份 Word，另有 `话术库对应材料.xlsx`。已核对 103 个文件与 `publication.json` 一致。`dist` 被 Git 忽略，换机后必须重新定位规则副本，不能从当前提交还原这些文件。
+- 本机规则目录为项目根目录下的 `rules/`，包括 Word、GRC、话术库、产品模板映射表和发布清单。该目录和 `dist/` 均被 Git 忽略，换机时从内部离线包的 `internal/rules.tar` 恢复，并核对现场更新。映射表的维护方式见 [部署说明](DEPLOYMENT.md)。
 - 本地 OCR 模型目录为 `%LOCALAPPDATA%\ChecklistTest\ocr_models`，本地结果在 `D:\10月重点项目\本地清单测试\results`。上述值来自交接时的 INI，改动后以实际配置为准。只读取需要的配置键，不输出 API 密钥、AU、签名 URL、客户报文或整份日志。
 - 仓库根下的 `src/task_api.py`、`src/task_pipeline.py`、`src/material_generator.py` 等属于旧实现。当前独立服务仍复用 `src/task_models.py`、`src/docx_reader.py`、`src/pdf_reader.py`、`src/phrase_rules.py` 等。判定是否生效看入口导入关系和打包清单，不能只按文件名猜。
 
@@ -98,7 +98,7 @@ $section = 3
 | 13 汇总与补问 | 在 `audit` 对同一完整 key 看 `before/asked/followup/predicate/directive/after/needsReview` | `KEEP` 后消失查 14。`UNKNOWN/MISSING` 查是否补问、证据和响应是否有效。`EXCLUDE` 查适用条件。没有审计项再查 `excluded`。 |
 | 09–12 各来源 | 话术命中与展开、GRC 和 Word 的具体批次、批复加免交及引文 | 这些分支有并行执行。`stage` 只是最近记录的节点。部分材料由代码直接判断，不一定有对应模型调用。 |
 | 08 主体与押品 | `graph`、资产 ID、合同和作用范围、`flags`、`otherProducts`、`excluded` | 先查 CP 新旧数组优先级。新列表显式 `[]` 会阻止旧列表回退。支用依次读 payoutInfoList、payoutList，从合同依次读 subcontractInfoList、subcontractList、subcontracts。设备拆分、担保人归属可能改变候选。 |
-| 06 产品与 07 事实 | `word/grc/alias`、`facts/invalidFacts`、原文页码与引用 | 产品优先精确匹配，必要时模型匹配别名或使用通用规则。个别产品无 GRC 可跳过。保留各产品事实和指定材料，otherProducts 仅兼容旧诊断结构。 |
+| 06 产品与 07 事实 | `matchMethod/template/word/grcMethod/grc/alias`、`facts/invalidFacts`、原文页码与引用 | 产品优先查表，再按同名、模型别名、通用规则兜底。GRC 先找原产品，再找模板，均无则跳过。保留各产品事实和指定材料，otherProducts 仅兼容旧诊断结构。 |
 | 01–05 输入 | 先核对目标产品、阶段、规则版本、批复版本、原文及模型配置 | 页上本来就没有文字时查下载与 OCR。原文正确而事实错误再看提取。未完成整份 OCR 时可能没有 04 完整结果。 |
 
 **决策键不能缩短**。`domain/ledger.py` 用 `(规则来源键, 阶段, 对象键, 作用范围)` 关联候选、模型回答和审计。展示编号会随排序变化。合并还考虑产品、目录、材料语义、角色、主体和要求。避免为了消除一条重复材料而按名称全局去重。

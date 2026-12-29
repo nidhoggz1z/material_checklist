@@ -5,6 +5,7 @@ src/log/
 dist/
 
 # Local material lists, backups, and archives.
+/rules/
 /list/
 /list2/
 /listv2/

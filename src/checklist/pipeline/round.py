@@ -77,9 +77,15 @@ class Round:
                                 lambda d,v: ask("product_match","0",d,v),
                                 config["parameters"].get("genericProduct","通用"))
         product = selected.product
+        selection = dict(product=product, alias=selected.alias, matchMethod=selected.method,
+                         template=selected.word["product"], word=selected.word["file"],
+                         grc=selected.grc["file"] if selected.grc else selected.grc_status,
+                         grcMethod=("none" if not selected.grc else
+                                    "product" if selected.grc["product"] == product else "template"))
+        Checkpoints(job.queue.db, job.queue.artifacts, job.queue.clock).save(
+            job.claim.generation_id, job.claim.round_number, "selection", "product", "rule_index", selection)
         if journal:
-            journal.end("product_match", {"产品": product, "别名": selected.alias,
-                                          "清单": selected.word["file"], "GRC": selected.grc_status})
+            journal.end("product_match", selection)
             if not selected.grc:
                 journal.skip("grc_decide", "该产品无 GRC 文件")
             journal.begin("approval_facts", {"产品": product, "批复页数": len(pages)})
@@ -159,6 +165,7 @@ class Round:
             limits = {"output_limit": settings.model_output_limit} if getattr(settings, "model_output_limit", 0) else {}
             models = group.create_task(decide(book, facts+flags, ask, batch_sizes=sizes, **limits,
                                               context=dict(common, approvalDecision=decision),
+                                              grc_product=selected.grc["product"] if selected.grc else None,
                                               has_grc=selected.grc is not None, journal=journal))
         active, invalid = approval.result()
         decisions = models.result()
@@ -195,8 +202,7 @@ class Round:
         if journal:
             journal.end("merge", {"材料": items, "合并去向": trace, "清单": projection["rows"]})
         job.check()
-        return dict(runDate=day,product=product,alias=selected.alias,word=selected.word["file"],
-                    grc=selected.grc["file"] if selected.grc else selected.grc_status,
+        return dict(runDate=day, **selection,
                     facts=facts,flags=flags,graph=graph,invalidFacts=rejected,
                     otherProducts=dict(facts=[], directives=[]),  # Legacy diagnostics field.
                     directives=list(active.values()),invalidDirectives=invalid,phrases=statuses,

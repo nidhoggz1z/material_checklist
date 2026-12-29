@@ -10,6 +10,19 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         super().setUp()
         self.m = feature("models.decide")
 
+    async def test_grc_and_word_use_their_own_checklist_names(self):
+        from checklist.domain.ledger import build
+        from checklist.domain.normalize import normalize
+        graph = normalize({})
+        book = build([dict(key=source, source=source, condition="复杂") for source in ("WORD", "GRC")],
+                     graph, "放款")
+        seen = {}
+        async def ask(node, batch, data, validate):
+            seen[node] = data["product"], data["checklistProduct"]
+            return [dict(key=data["items"][0]["key"], action="KEEP", reason="适用")]
+        await self.m.decide(book, [], ask, context={"product": "甲", "checklistProduct": "乙"}, grc_product="甲")
+        self.assertEqual(seen, {"word_decide": ("甲", "乙"), "grc_decide": ("甲", "甲")})
+
     async def test_order_and_validation(self):
         import asyncio
         from checklist.domain.ledger import build

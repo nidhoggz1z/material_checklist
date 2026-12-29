@@ -63,10 +63,13 @@ def step_files(snapshot):
             pair(parts[3], dict(ref, 请求=docs.get(prefix+"request.json")),
                  dict(ref, 调用=item, 响应=docs.get(prefix+"response.json"),
                       解析结果=docs.get(prefix+"event.json",{}).get("parsed")))
+        elif path.startswith("rounds/") and path.endswith("/selection.json"):
+            add("product_match", "输出", {"轮次": int(parts[1]), **item})
         elif path.startswith("rounds/") and path.endswith("/result.json"):
             def fields(*keys):
                 return {"轮次":int(parts[1]), **{k:item[k] for k in keys if k in item}}
-            add("product_match","输出",fields("product","alias","word","grc"))
+            if f"rounds/{parts[1]}/selection.json" not in docs:
+                add("product_match","输出",fields("product","alias","word","grc"))
             add("approval_facts","输出",fields("facts","invalidFacts"))
             pair("objects",fields("facts"),fields("graph","flags","otherProducts","excluded"))
             add("phrase_match","输出",fields("phrases","invalidHits"))

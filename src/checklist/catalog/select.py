@@ -8,6 +8,7 @@ class Selection:
     alias: str | None
     word: dict
     grc: dict | None
+    method: str
 
     @property
     def grc_status(self):
@@ -17,9 +18,13 @@ class Selection:
 async def select(product, indexes, match, generic="通用"):
     product = product.strip()
     words = {r["product"]: r for r in indexes["word"]}
-    names = {f"W{i}": name for i, name in enumerate(words) if name != generic}
-    name = product
-    if name not in names.values():
+    # A template is a source of rules, not another name for the CP product.
+    mapped = indexes.get("product_templates", {}).get(product)
+    name = mapped or product
+    method = "mapping" if mapped else "exact"
+    if not mapped and name not in words:
+        names = {f"W{i}": name for i, name in enumerate(words) if name != generic}
+
         def validate(answer):
             if answer == {"status": "NO_MATCH"}:
                 return
@@ -31,8 +36,10 @@ async def select(product, indexes, match, generic="通用"):
             {"key": k, "name": v} for k, v in names.items()]}, validate)
         validate(answer)
         name = generic if answer["status"] == "NO_MATCH" else names[answer["key"]]
+        method = "generic" if name == generic else "model"
     word = words.get(name)
-    grc = next((r for r in indexes["grc"] if r["product"] == name), None)
+    grcs = {r["product"]: r for r in indexes["grc"]}
+    grc = grcs.get(product) or grcs.get(name)
     if not word or any(not r.get("file") or not r.get("rules") for r in (word, grc) if r is not None):
         raise ValueError("Selected rule index unavailable")
-    return Selection(product, name if name not in (product, generic) else None, word, grc)
+    return Selection(product, name if method == "model" else None, word, grc, method)

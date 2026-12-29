@@ -24,6 +24,7 @@ def health(request: Request):
         except (OSError, RuntimeError, sqlite3.Error):
             pass
     return {"status": "healthy", "service": "material-checklist-gateway",
+            "ruleVersion": runtime.rule_version, "ruleError": runtime.rule_error,
             "storageReadable": storage_readable, "rejected": rejected,
             "instanceId": runtime.instance_id, "receivedSinceStart": runtime.received,
             "logReadyAtStartup": runtime.log_ready, "detailedLogs": runtime.settings.detailed_logs,

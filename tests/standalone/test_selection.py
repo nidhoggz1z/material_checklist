@@ -10,6 +10,19 @@ class Tests(unittest.IsolatedAsyncioTestCase):
         super().setUp()
         self.m = feature("catalog.select")
 
+    async def test_mapping_wins_once_and_grc_prefers_original_product(self):
+        def index(name):
+            return dict(product=name, file=name+"材料清单.docx", rules=[{}])
+        data = dict(word=list(map(index, ("甲", "乙", "通用"))), grc=[index("乙"), index("甲")],
+                    product_templates={"甲": "乙", "乙": "通用", "丙": "乙"})
+        direct = await self.m.select(" 甲 ", data, None)
+        self.assertEqual((direct.product, direct.alias, direct.word["product"], direct.grc["product"]),
+                         ("甲", None, "乙", "甲"))
+        self.assertEqual((await self.m.select("丙", data, None)).grc["product"], "乙")
+        self.assertEqual((await self.m.select("乙", data, None)).word["product"], "通用")
+        data["grc"].clear()
+        self.assertEqual((await self.m.select("甲", data, None)).grc_status, "SKIPPED_NO_FILE")
+
     async def test_selection(self):
         def index(name):
             return dict(product=name, file=name+"材料清单.docx", rules=[{}])

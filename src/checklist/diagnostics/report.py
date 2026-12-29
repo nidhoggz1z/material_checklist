@@ -195,6 +195,8 @@ class Diagnostics:
                 if pages is not None:
                     documents["approval/text.md"] = "\n\n".join(
                         f"## 第 {page.get('page_no', i)} 页\n\n{page['text']}" for i, page in enumerate(pages, 1))
+            elif stage == "selection" and unit == "product":
+                add(f"rounds/{number:02d}/selection.json", point["artifact_ref"])
             elif stage == "round" and unit == "result":
                 report = add(f"rounds/{number:02d}/result.json", point["artifact_ref"])
                 if report is not None:

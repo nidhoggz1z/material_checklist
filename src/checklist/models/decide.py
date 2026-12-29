@@ -96,7 +96,7 @@ def bind(rows, payload):
 
 
 async def decide(book, facts, ask, *, count=None, input_limit=None, batch_sizes=None,
-                 output_limit=DEFAULT_MAX_TOKENS, has_grc=None, context=None, journal=None):
+                 output_limit=DEFAULT_MAX_TOKENS, has_grc=None, grc_product=None, context=None, journal=None):
     result = Decisions()
     for source in ("WORD", "GRC"):
         node = source.lower()+"_decide"
@@ -126,6 +126,8 @@ async def decide(book, facts, ask, *, count=None, input_limit=None, batch_sizes=
         result.status[source] = "BATCHED" if items else "NO_PENDING"
         size = count if count is not None else (batch_sizes or {"WORD": 10, "GRC": 20})[source]
         common = dict(context or {}, facts=facts)
+        if source == "GRC" and grc_product:
+            common["checklistProduct"] = grc_product
         for i, payload in enumerate(partition(items, common, size, input_limit, output_limit)):
             result.batches.append((node, str(i), payload))
 

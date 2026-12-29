@@ -17,7 +17,7 @@ from checklist.api.auth import TokenVerifier
 from checklist.api.internal import create_internal_app, listener
 from checklist.api.health import router as health_router
 from checklist.api.tasks import task_router
-from checklist.catalog.publish import MARKER, Publisher
+from checklist.catalog.publish import MARKER, MAPPING, Publisher, _read_file
 from checklist.catalog.versions import PublicationError, RuleVersions
 from checklist.delivery.outbox import Outbox
 from checklist.delivery.sender import Sender
@@ -82,7 +82,11 @@ class Runtime:
             if contents is not None:
                 if len(contents) > 2 * 1024 * 1024:
                     raise PublicationError("Publication marker exceeds size limit")
-                digest = sha256(contents).digest()
+                try:
+                    mapping_digest = sha256(_read_file(self.settings.rules_dir, MAPPING)).digest()
+                except FileNotFoundError:
+                    mapping_digest = None
+                digest = (sha256(contents).digest(), mapping_digest)
                 if digest != self.marker_digest:
                     if self.publisher.detect(self.settings.rules_dir):
                         self.marker_digest = digest
