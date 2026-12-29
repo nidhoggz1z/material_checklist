@@ -1,7 +1,27 @@
 """Deterministic predicates apply only when ALL conditions are understood."""
 from .assets import is_equipment, is_house
 from .property_rules import property_decision
-from .scope import stages
+from .scope import general_material, payment_condition, stages
+
+
+def direct_decision(rule, obj):
+    if general_material(rule):
+        return "KEEP", "GENERAL_MATERIAL"
+    required = payment_condition(rule)
+    if required and obj["kind"] == "draw" and obj.get("payment"):
+        return ("KEEP" if obj["payment"] == required else "EXCLUDE"), "PAYMENT_METHOD"
+    if rule.get("source") != "WORD":
+        return
+    condition = rule.get("condition", "").strip().rstrip("。")
+    if obj["kind"] == "business" and condition == "有抵押品时提供" and obj.get("hasMortgage"):
+        return "KEEP", "MORTGAGE_INVENTORY"
+    if (obj["kind"] == "asset" and condition == "房产为押品时提供"
+            and "抵押" in obj["methods"] and is_house(obj["asset"]) and "在建工程" not in obj["asset"]):
+        return "KEEP", "PROPERTY_COLLATERAL"
+    if obj.get("origin") == "approval_collateral" and obj["kind"] == "contract":
+        method = obj["methods"][0]
+        if condition == f"采用{method}担保时提供" and method+"合同" in rule["name"]:
+            return "KEEP", "APPROVAL_COLLATERAL"
 
 
 def evaluate(rule, obj, *, graph=None, facts=(), product=None, stage=None):

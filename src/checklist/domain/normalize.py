@@ -1,4 +1,4 @@
-from .assets import collect, category
+from .assets import collect, category, link_approval_collateral
 from .parties import Parties, approval_guarantor, borrower, choose_list, guarantees, guarantor_name
 
 
@@ -8,7 +8,10 @@ def normalize(data, facts=()):
     reply = data.get("replyInfo") or {}
     methods = guarantees(contract.get("grtstlRcmbNm") or data.get("grtstlRcmbNm")
                          or reply.get("grtstlLrgclssRcmbCdNm") or "")
-    main = parties.bind("借款人", *borrower(data, facts), methods=methods)
+    name, identity, path = borrower(data, facts)
+    kind = next((f.get("partyType") for f in facts
+                 if f["name"] == "借款人" and f.get("id") == path and f.get("partyType") in ("机构", "自然人")), None)
+    main = parties.bind("借款人", name, identity, path, methods=methods, kind=kind)
     graph = dict(roles=parties.roles, assets=[], contracts=[], ignored=[],
                  business=dict(main, key="BUSINESS", kind="business"))
     source, subs = choose_list(data, "subcontractInfoList", "subcontractList")
@@ -77,6 +80,10 @@ def normalize(data, facts=()):
                          owner=owner["key"], kind="自然人")
         if fact["name"] == "主体类型" and fact["value"] in ("机构", "自然人") and not owner["type"]:
             owner["type"] = fact["value"]
+    if not main["type"]:
+        main["type"] = "机构"
+    graph["business"]["type"] = main["type"]
+    link_approval_collateral(graph, facts, data.get("aspdNm"))
     for contract in graph["contracts"]:
         contract["type"] = next(r["type"] for r in parties.roles if r["key"] == contract["owner"])
         contract["assets"] = [a["asset"] for a in graph["assets"] if a["contract"] == contract["key"]]

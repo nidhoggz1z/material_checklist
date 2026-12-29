@@ -46,9 +46,12 @@ def borrower(data, facts):
     for key in ("contractInfo", "payoutPreAcceptInfo", ""):
         item = (data.get(key) or {}) if key else data
         choices.append((item.get("cstNm"), item.get("cstId"), (key+"." if key else "")+"cstNm"))
-    choices.extend((f["value"], None, f["id"]) for f in facts if f["name"] == "借款人" and not f["negated"])
+    names = [f for f in facts if f["name"] == "借款人" and not f["negated"]]
+    choices.extend((f["value"], None, f["id"]) for f in sorted(
+        names, key=lambda f: f.get("origin") != "approval_header"))
+    choices = [(n.strip(), i, p) for n, i, p in choices if isinstance(n, str)]
     for name, identity, path in choices:
-        if name:
+        if name and name not in ("借款人", "未知", "未提供", data.get("aspdNm")):
             ids = {i for n, i, _ in choices if n == name and i}
             return name, identity or (next(iter(ids)) if len(ids) == 1 else None), path
     return None, None, "unknown"

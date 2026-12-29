@@ -3,7 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 import json
 
-from checklist.domain.predicates import cp_material, equipment_material, personal_guarantee_material
+from checklist.domain.predicates import cp_material, direct_decision, equipment_material, personal_guarantee_material
 from .batches import partition
 from .profiles import DEFAULT_MAX_TOKENS
 
@@ -108,6 +108,11 @@ async def decide(book, facts, ask, *, count=None, input_limit=None, batch_sizes=
             continue
         for key, (rule, obj) in book.expected.items():
             if rule.get("source") != source:
+                continue
+            fixed = direct_decision(rule, obj)
+            if fixed:
+                action, reason = fixed
+                result.rows.append(dict(key=list(key), action=action, reason=reason, refs=[obj["key"]]))
                 continue
             if personal_guarantee_material(rule, obj):
                 result.rows.append(dict(key=list(key), action="KEEP", reason="PERSONAL_GUARANTEE", refs=[obj["key"]]))

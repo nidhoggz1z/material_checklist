@@ -19,6 +19,63 @@ def category(name):
             return kind
 
 
+def approval_method(fact, owner):
+    """Use an asset's own clause before inferring from the kind of collateral."""
+    value = fact["value"]
+    quote = fact.get("quote") or (fact.get("evidence") or {}).get("quote") or ""
+    clauses = re.split("[；;。]", "".join(str(quote).split()))
+    clause = next((s for s in clauses if "".join(value.split()) in s), str(quote))
+    if re.search(r"(?:不再|无需|免于|取消|解除|未|不)(?:提供|办理|作|设定)?(?:抵押|质押)", clause):
+        return None
+    if fact.get("method") in ("抵押", "质押"):
+        return fact["method"]
+    stated = set(re.findall("抵押|质押", clause))
+    if len(stated) == 1:
+        return stated.pop()
+    if is_house(value) or "土地" in value:
+        return "抵押"
+    if re.search("租金|应收账款|存单", value):
+        return "质押"
+    methods = set(owner["methods"]) & {"抵押", "质押"}
+    if len(methods) == 1:
+        return methods.pop()
+    if is_equipment(value):
+        return "抵押"
+
+
+def link_approval_collateral(graph, facts, product):
+    """Group unnumbered approval collateral without inventing a CP contract number."""
+    by_id = {f["id"]: f for f in facts if f["name"] == "押品" and not f["negated"]
+             and f.get("scope") in (None, "", "公共", product)}
+    for asset in graph["assets"]:
+        fact = by_id.get(asset["path"])
+        if not fact or asset["contract"] != "BUSINESS":
+            continue
+        owner = next(r for r in graph["roles"] if r["key"] == asset["owner"])
+        if fact.get("subject") not in (None, "", "借款人", "授信人", "受信人", owner["name"]):
+            graph["ignored"].append((fact["id"], "COLLATERAL_OWNER_REVIEW"))
+            continue
+        method = approval_method(fact, owner)
+        asset["methods"] = [method] if method else []
+        if not method:
+            continue
+        existing = [c for c in graph["contracts"] if method in c["methods"]]
+        matches = [c for c in existing if c["owner"] == owner["key"] or c["name"] == owner["name"]]
+        if not matches and existing and not fact.get("subject"):
+            graph["ignored"].append((fact["id"], "COLLATERAL_OWNER_REVIEW"))
+            continue
+        if not matches:
+            key = f"C{len(graph['contracts'])+1}"
+            contract = dict(owner, key=key, kind="contract", scope=key, number=None,
+                            methods=[method], contract_type=method+"合同", path=fact["id"],
+                            origin="approval_collateral")
+            graph["contracts"].append(contract)
+            asset["contract"] = key
+        elif len(matches) == 1:
+            asset["contract"] = matches[0]["key"]
+    graph["business"]["hasMortgage"] = any("抵押" in a["methods"] for a in graph["assets"])
+
+
 def collect(graph, records, prefix, owner, facts=()):
     if records == []:
         graph["ignored"].append((prefix, "EXPLICIT_EMPTY"))

@@ -26,16 +26,31 @@ def reason(rule, stage):
         return "STAGE"
 
 
+def general_material(rule):
+    return rule.get("source") == "WORD" and rule.get("provide", "").strip() == "通用"
+
+
+def payment_condition(rule):
+    condition = rule.get("condition", "").strip().rstrip("。")
+    match = re.fullmatch(r"(?:采用)?(受托|自主)支付(?:时提供)?", condition)
+    return match[1] if match else None
+
+
 def candidates(rule, graph):
     types = set(rule.get("object_types", ())) - {"通用"}
     roles = set(rule.get("roles", ())) - {"通用"}
     text = " ".join([*rule.get("directory", []), rule.get("name", "")])
     name = rule.get("name", "")
+    if general_material(rule):
+        # The directory stage was checked by reason(). No guarantor or relative copies.
+        if "借款人" in text or "借款人" in roles or "借款人" in rule.get("condition", ""):
+            return [r for r in graph["roles"] if r["role"] == "借款人"]
+        return [graph["business"]]
     if not roles:
         roles = set(re.findall("共同担保人|担保人|借款人|配偶|法定代表人", text))
         if "担保人" in roles:
             roles.add("共同担保人")
-    target = rule.get("target")
+    target = "draw" if payment_condition(rule) else rule.get("target")
     if not target:
         if "入库" in text or "整笔" in text:
             target = "business"

@@ -60,6 +60,7 @@ src/**
 !src/checklist/diagnostics/retention.py
 !src/checklist/diagnostics/steps.py
 !src/checklist/domain/__init__.py
+!src/checklist/domain/approval_header.py
 !src/checklist/domain/assets.py
 !src/checklist/domain/directives.py
 !src/checklist/domain/draws.py

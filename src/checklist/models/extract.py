@@ -1,4 +1,5 @@
 """Extract the complete approval in a single model request per round."""
+from checklist.domain.approval_header import header_facts
 from checklist.domain.evidence import chunks
 
 
@@ -20,5 +21,10 @@ async def extract(pages, product, alias, ask):
         fact.update(id=f"F{index}", origin="approval",
                     evidence=dict(page=page.page_no if page else None, quote=quote,
                                   digest=page.digest if page else None))
+        facts.append(fact)
+    first = pages[0]
+    for fact in header_facts(first, product):
+        fact.update(origin="approval_header", negated=False,
+                    evidence=dict(page=first.page_no, quote=fact["quote"], digest=first.digest))
         facts.append(fact)
     return facts, []

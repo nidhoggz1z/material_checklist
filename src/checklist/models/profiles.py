@@ -24,7 +24,7 @@ class Profile:
         if node not in NODES:
             raise ValueError(node)
         text = (Path(__file__).parents[1] / "prompts" / f"{node}.md").read_text(encoding="utf8")
-        version = {"product_match": "1", "approval_facts": "7", "approval_directives": "6"}.get(node, "3")
+        version = {"product_match": "1", "approval_facts": "8", "approval_directives": "6"}.get(node, "3")
         return cls(endpoint, model, text, version, version, **options)
 
     def body(self, settings, data, repair=False):
